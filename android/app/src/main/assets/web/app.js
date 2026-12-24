@@ -53,6 +53,7 @@
     magnetSnap: true,
     showEvening: false,
     showWeekend: false,
+    monthShowCourse: false,
     showWeekNum: true,
     restWeekdays: [6, 7],
     showStatutory: true,
@@ -796,7 +797,7 @@
     document.getElementById('chk-homeroom').checked = homeroomOn;
     document.getElementById('pill-homeroom').classList.toggle('active-homeroom', homeroomOn);
 
-    document.getElementById('chk-show-course').checked = !homeroomOn && ui.showCourse !== false;
+    document.getElementById('chk-show-course').checked = !homeroomOn && (currentView === 'month' ? !!ui.monthShowCourse : ui.showCourse !== false);
     document.getElementById('chk-show-work').checked = !homeroomOn && ui.showWork !== false;
     document.getElementById('pill-course').classList.toggle('dimmed', homeroomOn);
     document.getElementById('pill-work').classList.toggle('dimmed', homeroomOn);
@@ -860,6 +861,7 @@
     setVal('col-term-text', ui.solarTermColor || DEFAULT_UI_PREFS.solarTermColor);
 
     setChk('sw-show-weeknum', ui.showWeekNum !== false);
+    setChk('sw-month-course', !!ui.monthShowCourse);
     setChk('sw-show-countdown', ui.showCountdown !== false);
     setChk('sw-dedup-consec', ui.dedupConsecutive !== false);
     setChk('sw-fullscreen-dnd', ui.fullscreenDnd !== false);
@@ -1292,6 +1294,16 @@
       ? ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
       : ['周一', '周二', '周三', '周四', '周五'];
 
+    const showMonthCourse = homeroomOn ? true : !!ui.monthShowCourse;
+    const tipText = homeroomOn
+      ? '🏫 班级课表月览（点击任意日期可进入该周明细）'
+      : (!showMonthCourse
+          ? '✨ 已默认隐藏日常固定课表，仅突出跨月待办事项与节假日（点击任意日期进入周视图）'
+          : '📚 当前已显示月度日常课表（点击右侧按钮可切回“不显示课表”）');
+    const toolbarBtn = homeroomOn
+      ? ''
+      : `<button type="button" class="toggle-chip ${showMonthCourse ? 'active' : ''}" id="btn-month-course" title="${showMonthCourse ? '点击切回默认“不显示课表”，隐藏每天重复的固定课' : '默认不显示日常重复课表；点击可临时展开课表'}">${showMonthCourse ? '📚 显示课表：开' : '🙈 不显示课表'}</button>`;
+
     const cells = [];
     for (let w = 0; w < 6; w++) {
       for (let dIdx = 0; dIdx < colCount; dIdx++) {
@@ -1308,7 +1320,7 @@
 
         // 左侧微型纵向按时间比例时间轴
         let miniBars = '';
-        if (homeroomOn || ui.showCourse !== false) {
+        if (showMonthCourse) {
           visibleCourses.forEach(c => {
             const s = Math.max(range.start, toMin(c.start));
             const e = Math.min(range.end, toMin(c.end));
@@ -1323,7 +1335,7 @@
             const s = Math.max(range.start, toMin(wk.start));
             const e = Math.min(range.end, toMin(wk.end));
             if (e <= s) return;
-            const overlap = visibleCourses.some(c => Math.max(s, toMin(c.start)) < Math.min(e, toMin(c.end)));
+            const overlap = showMonthCourse && visibleCourses.some(c => Math.max(s, toMin(c.start)) < Math.min(e, toMin(c.end)));
             const topPct = ((s - range.start) / totalMin) * 100;
             const hPct = Math.max(6, ((e - s) / totalMin) * 100);
             miniBars += `<div class="mini-axis-work ${overlap ? 'overlap' : ''}" style="top:${topPct}%;height:${hPct}%" title="${wk.start}-${wk.end} ${escapeAttr(wk.title)}"></div>`;
@@ -1336,13 +1348,17 @@
         // 右侧带时间的紧凑日程条目
         const pills = [];
         if (!homeroomOn && ui.showWork !== false) {
-          works.slice(0, 2).forEach((wk, idx) => {
+          const maxWorkPills = showMonthCourse ? 2 : 3;
+          works.slice(0, maxWorkPills).forEach((wk, idx) => {
             const isRolled = (wk.repeat || 'none') === 'none' && wk.date !== ds;
             const repIcon = (wk.repeat && wk.repeat !== 'none') ? '↻' : '';
             pills.push(`<div class="month-pill work ${wk.urgent ? 'urgent' : ''}">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repIcon}${formatWorkPrefix(idx)}${wk.start} ${escapeHtml(wk.title)}</div>`);
           });
+          if (!showMonthCourse && works.length > maxWorkPills) {
+            pills.push(`<div class="month-pill" style="color:var(--text-muted);">+${works.length - maxWorkPills} 项待办</div>`);
+          }
         }
-        if (homeroomOn || ui.showCourse !== false) {
+        if (showMonthCourse) {
           const maxShow = homeroomOn ? 3 : Math.max(1, 3 - pills.length);
           visibleCourses.slice(0, maxShow).forEach(c => {
             pills.push(`<div class="month-pill course-item ${c.isMoved ? 'moved' : ''}">${c.isMoved ? '[调]' : ''}${c.start} ${escapeHtml(c.title)}</div>`);
@@ -1359,14 +1375,18 @@
         const subTag = meta.solarTerm
           ? `<span style="font-size:9.5px;color:var(--solar-term-color);font-weight:700;">${escapeHtml(meta.solarTerm)}</span>`
           : (meta.festPart ? `<span style="font-size:9.5px;color:var(--holiday-color);font-weight:700;">${escapeHtml(meta.festPart)}</span>` : `<span style="font-size:9.5px;color:var(--text-muted);">${escapeHtml(meta.lunarPart)}</span>`);
+        const showTrack = showMonthCourse || works.length > 0 || isTd;
+        const rightStat = showMonthCourse
+          ? `${isTd ? '今天' : `${visibleCourses.length}课${works.length ? '·' + works.length + '活' : ''}`}`
+          : (isTd ? `今天${works.length ? ' · ' + works.length + '待办' : ''}` : (works.length ? `<span style="color:var(--apple-orange);font-weight:600;">${works.length}待办</span>` : ''));
         cells.push(`
           <div class="month-cell ${d.getMonth() !== m ? 'other-month' : ''} ${isTd ? 'today' : ''} ${meta.isRestDay ? 'rest-day-cell' : ''}" data-month-date="${ds}" title="${escapeAttr(meta.yiji || '')}">
             <div class="month-cell-top">
               <span>${d.getDate()}日${mBadge} ${subTag}</span>
-              <span style="font-size:10px;color:${isTd ? 'var(--today-accent)' : 'var(--text-muted)'};">${isTd ? '今天' : `${visibleCourses.length}课${works.length ? '·' + works.length + '活' : ''}`}</span>
+              <span style="font-size:10px;color:${isTd ? 'var(--today-accent)' : 'var(--text-muted)'};">${rightStat}</span>
             </div>
             <div class="month-cell-body">
-              <div class="mini-axis-track" title="当日时间轴缩略（蓝=上课，橙=干活，红=撞课）">${miniBars}</div>
+              ${showTrack ? `<div class="mini-axis-track" title="当日时间轴缩略（蓝=上课，橙=干活，红=撞课）">${miniBars}</div>` : ''}
               <div class="month-entry-list">${pills.join('')}</div>
             </div>
           </div>`);
@@ -1376,9 +1396,17 @@
     const gridStyle = `grid-template-columns:repeat(${colCount}, minmax(0, 1fr))`;
     container.innerHTML = `
       <div class="month-view">
+        <div class="month-toolbar"><span class="month-toolbar-tip">${tipText}</span>${toolbarBtn}</div>
         <div class="month-weekdays" style="${gridStyle}">${weekdayHeaders.map(h => `<div>${h}</div>`).join('')}</div>
         <div class="month-grid" style="${gridStyle}">${cells.join('')}</div>
       </div>`;
+    document.getElementById('btn-month-course')?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      ui.monthShowCourse = !ui.monthShowCourse;
+      render();
+      await persistAndScheduleSync(false);
+      showToast(ui.monthShowCourse ? '📚 月视图：已临时展开日常课表' : '🙈 月视图：已隐藏日常课表，仅聚焦待办与节假日');
+    });
     container.querySelectorAll('[data-month-date]').forEach(el => {
       el.addEventListener('click', () => {
         anchorDate = parseDate(el.dataset.monthDate);
@@ -3402,10 +3430,12 @@
     document.getElementById('chk-show-course').addEventListener('change', async (e) => {
       if (appState.config.ui.homeroomMode) {
         appState.config.ui.homeroomMode = false;
-        appState.config.ui.showCourse = true;
+        if (currentView === 'month') appState.config.ui.monthShowCourse = true;
+        else appState.config.ui.showCourse = true;
         appState.config.ui.showWork = savedPersonalLayers.showWork;
       } else {
-        appState.config.ui.showCourse = e.target.checked;
+        if (currentView === 'month') appState.config.ui.monthShowCourse = e.target.checked;
+        else appState.config.ui.showCourse = e.target.checked;
       }
       render(); await persistAndScheduleSync(false);
     });
@@ -3562,6 +3592,11 @@
     document.getElementById('sw-show-weeknum')?.addEventListener('change', async (e) => {
       appState.config.ui.showWeekNum = !!e.target.checked;
       render(); await persistAndScheduleSync(false);
+    });
+    document.getElementById('sw-month-course')?.addEventListener('change', async (e) => {
+      appState.config.ui.monthShowCourse = !!e.target.checked;
+      render(); await persistAndScheduleSync(false);
+      showToast(appState.config.ui.monthShowCourse ? '📚 月视图：已开启显示日常课表' : '🙈 月视图：已设为默认不显示课表');
     });
     document.getElementById('topbar-countdown-pill')?.addEventListener('click', openCountdownModal);
     document.getElementById('btn-open-cd-from-set')?.addEventListener('click', () => {

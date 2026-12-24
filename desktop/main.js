@@ -114,6 +114,7 @@ function createDefaultState() {
         bgAlpha: 72,
         showEvening: false, // 是否展示晚自习
         showWeekend: false, // 是否展示周末
+        monthShowCourse: false, // 月视图默认不显示日常固定课表
         locked: false, // 锁定固定防误触模式
         timeStartHour: 7.5,
         timeEndHour: 17.5,

@@ -498,6 +498,10 @@
               <label class="ios-switch"><input type="checkbox" id="sw-show-weeknum" checked /><span class="ios-switch-track"></span></label>
             </div>
             <div class="set-row">
+              <div><div>月视图显示日常课表</div><div class="set-row-sub">默认关闭（不显示课表），让月视图清爽聚焦跨月待办与节假日</div></div>
+              <label class="ios-switch"><input type="checkbox" id="sw-month-course" /><span class="ios-switch-track"></span></label>
+            </div>
+            <div class="set-row">
               <div><div>🎯 显示顶栏重要节点倒数日胶囊</div><div class="set-row-sub">展示期中/期末/中考/放假等距今倒数天数</div></div>
               <div style="display:flex;gap:7px;align-items:center;">
                 <button type="button" class="btn" id="btn-open-cd-from-set" style="padding:2px 9px;font-size:11px;">管理节点</button>
@@ -670,11 +674,11 @@
         <!-- 设置子页 5：更新与关于 -->
         <div id="set-panel-update" style="display:none;flex-direction:column;gap:10px;">
           <div class="hint-box" style="margin:0;">
-            当前版本：<strong id="upd-cur-ver">v1.6.0</strong><br/>
+            当前版本：<strong id="upd-cur-ver">v1.6.1</strong><br/>
             在线更新仅覆盖程序代码目录，个人课表、多班级课表、调课记录、重要节点倒数日与坚果云配置安全保存在系统目录，绝不丢失。
           </div>
           <div class="hint-box" style="margin:0;font-size:11.5px;">
-            <strong>💡 核心功能亮点</strong>：双图层时间轴叠加 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
+            <strong>💡 核心功能亮点</strong>：双图层时间轴叠加 · 月视图默认隐藏日常课表 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
           </div>
           <div class="field">
             <label>GitHub 更新仓库（如 <code>ocean999/teacher-layer-calendar</code>）或自定义 <code>version.json</code> 地址</label>
