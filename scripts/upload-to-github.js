@@ -56,19 +56,23 @@ async function main() {
   const owner = me.json.login;
   console.log(`✅ 已登录 GitHub 账号：${owner}`);
 
-  // 检查或创建仓库
+  // 检查或创建仓库，并同步更新仓库简介（控制长度不超过 GitHub 350 字符限制）
+  const repoDesc = String(PKG.description || '').slice(0, 340);
   let repo = await ghApi(token, 'GET', `/repos/${owner}/${repoName}`);
   if (repo.status === 404) {
     console.log(`📦 正在创建仓库 ${owner}/${repoName}（${isPrivate ? '私有' : '公开'}）...`);
     repo = await ghApi(token, 'POST', '/user/repos', {
       name: repoName,
-      description: PKG.description,
+      description: repoDesc,
       private: isPrivate,
       auto_init: true,
     });
     if (!repo.ok) throw new Error(`创建仓库失败：${repo.json?.message || repo.text}`);
   } else if (!repo.ok) {
     throw new Error(`访问仓库失败：${repo.json?.message || repo.text}`);
+  } else if (repoDesc && repo.json.description !== repoDesc) {
+    const patched = await ghApi(token, 'PATCH', `/repos/${owner}/${repoName}`, { description: repoDesc });
+    if (patched.ok) console.log('📝 已同步更新 GitHub 仓库简介（About）');
   }
   const branch = repo.json.default_branch || 'main';
   console.log(`✅ 目标仓库就绪：https://github.com/${owner}/${repoName} (分支: ${branch})`);
@@ -80,7 +84,7 @@ async function main() {
   const parentCommit = await ghApi(token, 'GET', `/repos/${owner}/${repoName}/git/commits/${parentSha}`);
   const baseTreeSha = parentCommit.json.tree.sha;
 
-  // 上传所有项目文件为 blob
+  // 上传所有项目文件为 blob，并构建完整干净的文件树（与本地源码完全镜像）
   const files = collectFiles(ROOT);
   console.log(`🚀 正在上传 ${files.length} 个源码与工程文件...`);
   const treeEntries = [];
@@ -95,36 +99,52 @@ async function main() {
   }
 
   const tree = await ghApi(token, 'POST', `/repos/${owner}/${repoName}/git/trees`, {
-    base_tree: baseTreeSha,
     tree: treeEntries,
   });
   if (!tree.ok) throw new Error(`创建文件树失败：${tree.json?.message || tree.text}`);
 
-  const commit = await ghApi(token, 'POST', `/repos/${owner}/${repoName}/git/commits`, {
-    message: `Release v${PKG.version}: Windows 桌面版与 Android APK 源码及自动发版工作流`,
-    tree: tree.json.sha,
-    parents: [parentSha],
-  });
-  if (!commit.ok) throw new Error(`创建提交失败：${commit.json?.message || commit.text}`);
+  let finalCommitSha = parentSha;
+  if (tree.json.sha === baseTreeSha) {
+    console.log('ℹ️ 远端文件树已与本地完全一致，跳过重复提交。');
+  } else {
+    const commit = await ghApi(token, 'POST', `/repos/${owner}/${repoName}/git/commits`, {
+      message: `Release v${PKG.version}: Windows 桌面版与 Android APK 源码及文档同步`,
+      tree: tree.json.sha,
+      parents: [parentSha],
+    });
+    if (!commit.ok) throw new Error(`创建提交失败：${commit.json?.message || commit.text}`);
+    finalCommitSha = commit.json.sha;
 
-  const updRef = await ghApi(token, 'PATCH', `/repos/${owner}/${repoName}/git/refs/heads/${branch}`, {
-    sha: commit.json.sha,
-    force: false,
-  });
-  if (!updRef.ok) throw new Error(`更新分支失败：${updRef.json?.message || updRef.text}`);
+    const updRef = await ghApi(token, 'PATCH', `/repos/${owner}/${repoName}/git/refs/heads/${branch}`, {
+      sha: finalCommitSha,
+      force: false,
+    });
+    if (!updRef.ok) throw new Error(`更新分支失败：${updRef.json?.message || updRef.text}`);
+  }
 
-  // 打 tag v1.3.0 以自动触发 GitHub Actions 编译 Windows + Android APK 并发布 Release！
+  // 创建或更新标签 v<version> 指向最新提交，触发 GitHub Actions 编译发布
   const tagName = `v${PKG.version}`;
-  await ghApi(token, 'POST', `/repos/${owner}/${repoName}/git/refs`, {
+  const createTag = await ghApi(token, 'POST', `/repos/${owner}/${repoName}/git/refs`, {
     ref: `refs/tags/${tagName}`,
-    sha: commit.json.sha,
+    sha: finalCommitSha,
   });
+  if (!createTag.ok && createTag.status === 422) {
+    const updTag = await ghApi(token, 'PATCH', `/repos/${owner}/${repoName}/git/refs/tags/${tagName}`, {
+      sha: finalCommitSha,
+      force: true,
+    });
+    if (!updTag.ok) throw new Error(`更新标签 ${tagName} 失败：${updTag.json?.message || updTag.text}`);
+  } else if (!createTag.ok) {
+    throw new Error(`创建标签 ${tagName} 失败：${createTag.json?.message || createTag.text}`);
+  }
 
   console.log(`\n🎉 上传成功！`);
+  console.log(`   分支/提交：${branch} @ ${finalCommitSha.slice(0, 7)}`);
+  console.log(`   标签：${tagName}`);
   console.log(`   仓库主页：https://github.com/${owner}/${repoName}`);
-  console.log(`   自动打包进度（约 2 分钟生成 Windows 版与 Android APK）：`);
-  console.log(`   https://github.com/${owner}/${repoName}/actions`);
-  console.log(`   在软件「⚙ 设置 → 在线检查更新」中填入更新源：${owner}/${repoName}`);
+  console.log(`   Release 页面：https://github.com/${owner}/${repoName}/releases/tag/${tagName}`);
+  console.log(`   自动打包进度：https://github.com/${owner}/${repoName}/actions`);
+  console.log(`   在软件「⚙ 设置 → 更新与关于」中填入更新源：${owner}/${repoName}`);
 }
 
 main().catch((e) => {
