@@ -9,7 +9,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const extract = require('extract-zip');
 
-const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/1.6.2';
+const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/1.6.3';
 
 async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;

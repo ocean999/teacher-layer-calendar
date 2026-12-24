@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#007AFF" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="manifest" href="manifest.webmanifest" />
   <title>教师双图层桌面日历</title>
   <link rel="stylesheet" href="styles.css" />
@@ -13,6 +15,7 @@
     <!-- 顶部极简 Apple Liquid Glass 标题栏（图 2 风格：无多余文字，纯日期 + 线性图标） -->
     <header class="topbar">
       <div class="topbar-left">
+        <span class="app-brand-icon" id="btn-brand-icon" title="教师双图层日历（点击查看版本与关于）"><img src="icon.svg" width="22" height="22" alt="" /></span>
         <span class="topbar-date-title" id="topbar-full-date" title="单击回到今天 · 双击打开中国农历节假日日历">2026年11月23日 星期一 农历十月十五</span>
         <span class="topbar-week-chip" id="topbar-week-chip">第13周</span>
         <span class="topbar-next-pill" id="topbar-next-pill" title="当前或下一节日程实时倒计时">🔔 加载中</span>
@@ -697,12 +700,15 @@
 
         <!-- 设置子页 5：更新与关于 -->
         <div id="set-panel-update" style="display:none;flex-direction:column;gap:10px;">
-          <div class="hint-box" style="margin:0;">
-            当前版本：<strong id="upd-cur-ver">v1.6.2</strong><br/>
-            在线更新仅覆盖程序代码目录，个人课表、多班级课表、调课记录、重要节点倒数日与坚果云配置安全保存在系统目录，绝不丢失。
+          <div class="hint-box" style="margin:0;display:flex;align-items:center;gap:12px;">
+            <img src="icon.svg" width="44" height="44" alt="" style="border-radius:10px;flex-shrink:0;box-shadow:0 3px 10px rgba(15,23,42,0.16);" />
+            <div>
+              当前版本：<strong id="upd-cur-ver">v1.6.3</strong><br/>
+              在线更新仅覆盖程序代码目录，个人课表、多班级课表、调课记录、重要节点倒数日与坚果云配置安全保存在系统目录，绝不丢失。
+            </div>
           </div>
           <div class="hint-box" style="margin:0;font-size:11.5px;">
-            <strong>💡 核心功能亮点</strong>：双图层时间轴叠加 · 月视图单双击分流与默认隐藏日常课表 · 右侧待办时间顺序通览 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D（仍可增删待办） · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
+            <strong>💡 核心功能亮点</strong>：全新红顶双环日历图标 · 双图层时间轴叠加 · 月视图鼠标滚轮切换上下月与单双击分流 · 默认隐藏日常课表 · 右侧待办时间顺序通览 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D（仍可增删待办） · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
           </div>
           <div class="field">
             <label>GitHub 更新仓库（如 <code>ocean999/teacher-layer-calendar</code>）或自定义 <code>version.json</code> 地址</label>

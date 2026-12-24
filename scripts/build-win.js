@@ -1,5 +1,6 @@
 // 打包生成 Windows 独立绿色免安装版（教师双图层日历.exe + 压缩包）并同步安卓前端资源
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
@@ -41,7 +42,95 @@ const defaultAsar = path.join(OUT_DIR, 'resources', 'default_app.asar');
 if (fs.existsSync(defaultAsar)) fs.rmSync(defaultAsar, { force: true });
 
 // 重命名主可执行文件
-fs.renameSync(path.join(OUT_DIR, 'electron.exe'), path.join(OUT_DIR, '教师双图层日历.exe'));
+const EXE_OUT = path.join(OUT_DIR, '教师双图层日历.exe');
+fs.renameSync(path.join(OUT_DIR, 'electron.exe'), EXE_OUT);
+
+// 若桌面图标尚未生成，自动调用纯 Node 图标生成器生成全平台日历图标
+const ICO_PATH = path.join(ROOT, 'desktop', 'assets', 'app-icon.ico');
+if (!fs.existsSync(ICO_PATH)) {
+  execFileSync(process.execPath, [path.join(ROOT, 'scripts', 'generate-icons.js')], { stdio: 'inherit' });
+}
+
+// 在 Windows 上直接把多分辨率日历 .ico 写入 教师双图层日历.exe 的 PE 图标资源（替换 Electron 默认原子图标）
+if (process.platform === 'win32' && fs.existsSync(ICO_PATH)) {
+  console.log(`[2.5/4] 写入 Windows 可执行文件日历图标 -> ${EXE_OUT} ...`);
+  const patchScript = path.join(os.tmpdir(), `tlc_patch_ico_${Date.now()}.ps1`);
+  const psContent = `
+param([string]$ExePath, [string]$IcoPath)
+$ErrorActionPreference = 'Stop'
+$cs = @'
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+public static class PeIconPatcher {
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern IntPtr BeginUpdateResourceW(string pFileName, bool bDeleteExistingResources);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  public static extern bool UpdateResourceW(IntPtr hUpdate, IntPtr lpType, IntPtr lpName, ushort wLanguage, byte[] lpData, uint cbData);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  public static extern bool EndUpdateResourceW(IntPtr hUpdate, bool fDiscard);
+  [DllImport("shell32.dll")]
+  public static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+
+  public static void Patch(string exePath, string icoPath) {
+    byte[] ico = File.ReadAllBytes(icoPath);
+    if (ico.Length < 6) throw new Exception("Invalid ICO file");
+    int count = BitConverter.ToUInt16(ico, 4);
+    if (count <= 0) throw new Exception("ICO has no images");
+
+    // Remove existing Electron icon entries (#1..#4) so Windows Explorer always picks our calendar icon group
+    IntPtr hUpd = BeginUpdateResourceW(exePath, false);
+    if (hUpd == IntPtr.Zero) throw new Exception("BeginUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+    bool ok = false;
+    try {
+      byte[] grp = new byte[6 + count * 14];
+      BitConverter.GetBytes((ushort)0).CopyTo(grp, 0);
+      BitConverter.GetBytes((ushort)1).CopyTo(grp, 2);
+      BitConverter.GetBytes((ushort)count).CopyTo(grp, 4);
+
+      for (int i = 0; i < count; i++) {
+        int dirOff = 6 + i * 16;
+        int imgSize = BitConverter.ToInt32(ico, dirOff + 8);
+        int imgOff = BitConverter.ToInt32(ico, dirOff + 12);
+        byte[] imgData = new byte[imgSize];
+        Buffer.BlockCopy(ico, imgOff, imgData, 0, imgSize);
+        ushort iconId = (ushort)(i + 1);
+        if (!UpdateResourceW(hUpd, (IntPtr)3, (IntPtr)iconId, 1033, imgData, (uint)imgSize)) {
+          throw new Exception("UpdateResourceW RT_ICON failed: " + Marshal.GetLastWin32Error());
+        }
+        int gOff = 6 + i * 14;
+        grp[gOff + 0] = ico[dirOff + 0];
+        grp[gOff + 1] = ico[dirOff + 1];
+        grp[gOff + 2] = ico[dirOff + 2];
+        grp[gOff + 3] = 0;
+        Buffer.BlockCopy(ico, dirOff + 4, grp, gOff + 4, 8);
+        BitConverter.GetBytes(iconId).CopyTo(grp, gOff + 12);
+      }
+      if (!UpdateResourceW(hUpd, (IntPtr)14, (IntPtr)1, 1033, grp, (uint)grp.Length)) {
+        throw new Exception("UpdateResourceW RT_GROUP_ICON failed: " + Marshal.GetLastWin32Error());
+      }
+      ok = true;
+    } finally {
+      if (!EndUpdateResourceW(hUpd, !ok)) {
+        throw new Exception("EndUpdateResourceW failed: " + Marshal.GetLastWin32Error());
+      }
+    }
+    try { SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero); } catch {}
+  }
+}
+'@
+Add-Type -TypeDefinition $cs -Language CSharp
+[PeIconPatcher]::Patch($ExePath, $IcoPath)
+Write-Output 'EXE_ICON_PATCHED=True'
+`;
+  fs.writeFileSync(patchScript, psContent, 'utf8');
+  try {
+    execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', patchScript, '-ExePath', EXE_OUT, '-IcoPath', ICO_PATH], { stdio: 'inherit' });
+  } finally {
+    try { fs.rmSync(patchScript, { force: true }); } catch {}
+  }
+}
 
 console.log(`[3/4] 写入应用代码与运行时依赖 ...`);
 fs.mkdirSync(APP_DIR, { recursive: true });

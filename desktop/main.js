@@ -418,7 +418,23 @@ function syncLanServerWithUi(ui) {
   else lanServer.start();
 }
 
+function buildAppWindowIcon() {
+  const icoPath = path.join(__dirname, 'assets', 'app-icon.ico');
+  const pngPath = path.join(__dirname, 'assets', 'app-icon.png');
+  const target = (process.platform === 'win32' && fs.existsSync(icoPath)) ? icoPath : pngPath;
+  if (fs.existsSync(target)) {
+    const img = nativeImage.createFromPath(target);
+    if (!img.isEmpty()) return img;
+  }
+  return buildTrayIcon();
+}
+
 function buildTrayIcon() {
+  const trayPath = path.join(__dirname, 'assets', 'tray-icon.png');
+  if (fs.existsSync(trayPath)) {
+    const img = nativeImage.createFromPath(trayPath);
+    if (!img.isEmpty()) return img;
+  }
   const w = 32, h = 32;
   const raw = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y++) {
@@ -1041,7 +1057,7 @@ function createWindow() {
     resizable: !isLocked,
     movable: !isLocked,
     backgroundColor: '#00000000',
-    icon: buildTrayIcon(),
+    icon: buildAppWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

@@ -1280,6 +1280,10 @@
   }
 
   let monthCellClickTimer = null;
+  let lastMonthWheelDir = 0;
+  let monthWheelAccum = 0;
+  let lastMonthWheelTs = 0;
+  let monthWheelResetTimer = null;
   function renderMonthView(container) {
     const ui = appState.config.ui;
     const y = anchorDate.getFullYear(), m = anchorDate.getMonth(), todayStr = fmtDate(new Date());
@@ -1299,10 +1303,10 @@
 
     const showMonthCourse = homeroomOn ? true : !!ui.monthShowCourse;
     const tipText = homeroomOn
-      ? '🏫 班级课表月览（单击日期进入周详细视图 · 双击日期留在本页添加待办）'
+      ? '🏫 班级课表月览（滚轮切换上下月 · 单击日期进周视图 · 双击留在本页加待办）'
       : (!showMonthCourse
-          ? '✨ 已默认隐藏日常固定课表，仅突出跨月待办与节假日（单击日期进入周详细视图 · 双击日期留在本页添加待办）'
-          : '📚 当前已显示月度日常课表（单击日期进入周详细视图 · 双击日期留在本页添加待办）');
+          ? '✨ 已默认隐藏日常固定课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）'
+          : '📚 当前已显示月度日常课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）');
     const toolbarBtn = homeroomOn
       ? ''
       : `<button type="button" class="toggle-chip ${showMonthCourse ? 'active' : ''}" id="btn-month-course" title="${showMonthCourse ? '点击切回默认“不显示课表”，隐藏每天重复的固定课' : '默认不显示日常重复课表；点击可临时展开课表'}">${showMonthCourse ? '📚 显示课表：开' : '🙈 不显示课表'}</button>`;
@@ -1396,12 +1400,14 @@
       }
     }
 
+    const animCls = lastMonthWheelDir > 0 ? ' wheel-anim-next' : (lastMonthWheelDir < 0 ? ' wheel-anim-prev' : '');
+    lastMonthWheelDir = 0;
     const gridStyle = `grid-template-columns:repeat(${colCount}, minmax(0, 1fr))`;
     container.innerHTML = `
       <div class="month-view">
         <div class="month-toolbar"><span class="month-toolbar-tip">${tipText}</span>${toolbarBtn}</div>
         <div class="month-weekdays" style="${gridStyle}">${weekdayHeaders.map(h => `<div>${h}</div>`).join('')}</div>
-        <div class="month-grid" style="${gridStyle}">${cells.join('')}</div>
+        <div class="month-grid${animCls}" style="${gridStyle}">${cells.join('')}</div>
       </div>`;
     document.getElementById('btn-month-course')?.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -4390,6 +4396,31 @@
     };
     document.getElementById('btn-inbox-add').addEventListener('click', addInboxEntry);
     document.getElementById('inbox-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') addInboxEntry(); });
+
+    // 左上角日历品牌图标点击直达「更新与关于」
+    document.getElementById('btn-brand-icon')?.addEventListener('click', () => openSettingsModal('update'));
+
+    // 月视图鼠标滚轮切换上下月（向上滚→上月，向下滚→下月；不干扰右侧待办通览列与弹窗滚动，锁定状态同样可用）
+    document.getElementById('main-viewport')?.addEventListener('wheel', (e) => {
+      if (currentView !== 'month' || e.ctrlKey) return;
+      const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (!primaryDelta) return;
+      e.preventDefault();
+      const now = Date.now();
+      if (monthWheelResetTimer) clearTimeout(monthWheelResetTimer);
+      monthWheelResetTimer = setTimeout(() => { monthWheelAccum = 0; }, 220);
+      if (now - lastMonthWheelTs < 200) return;
+      monthWheelAccum += primaryDelta;
+      if (Math.abs(primaryDelta) >= 40 || Math.abs(monthWheelAccum) >= 55) {
+        const dir = (monthWheelAccum || primaryDelta) > 0 ? 1 : -1;
+        monthWheelAccum = 0;
+        lastMonthWheelTs = now;
+        if (monthCellClickTimer) { clearTimeout(monthCellClickTimer); monthCellClickTimer = null; }
+        lastMonthWheelDir = dir;
+        anchorDate = new Date(anchorDate.getFullYear(), anchorDate.getMonth() + dir, 1);
+        render();
+      }
+    }, { passive: false });
 
     // 右侧待办事件通览列（按时间先后顺序排列，锁定状态下仍可使用）
     document.getElementById('btn-todo-overview')?.addEventListener('click', async () => {
