@@ -81,8 +81,9 @@
       </div>
 
       <div class="layer-group">
-        <button class="btn lock-disabled" id="btn-inbox-toggle" title="待排清单（先随手记下，再一键自动排入今日空堂）">📥 待排清单</button>
-        <button class="ai-pill-btn lock-disabled" id="btn-ai-bar" title="AI工作平台 · 一句话自然语言智能排程并写入待办">✨ AI工作平台</button>
+        <button class="btn" id="btn-todo-overview" title="在右侧展开/收起待办事件通览列（仅显示待办事件，按时间先后顺序排列）">📋 待办通览</button>
+        <button class="btn" id="btn-inbox-toggle" title="待排清单（先随手记下，再一键自动排入今日空堂）">📥 待排清单</button>
+        <button class="ai-pill-btn" id="btn-ai-bar" title="AI工作平台 · 一句话自然语言智能排程并写入待办">✨ AI工作平台</button>
       </div>
     </div>
 
@@ -110,7 +111,30 @@
     </div>
 
     <!-- 主视图容器 -->
-    <main class="main-viewport" id="main-viewport"></main>
+    <div class="workspace-body">
+      <main class="main-viewport" id="main-viewport"></main>
+      <aside class="todo-overview-panel hidden" id="todo-overview-panel" aria-label="待办事件通览">
+        <div class="todo-ov-header">
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+            <strong style="font-size:12.5px;white-space:nowrap;">📋 待办事件通览</strong>
+            <span id="todo-ov-count" style="font-size:10.5px;color:var(--text-muted);white-space:nowrap;">0 项</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+            <button type="button" class="btn btn-amber" id="btn-todo-ov-add" style="padding:2px 8px;font-size:11px;">+ 新建</button>
+            <button type="button" class="btn btn-icon" id="btn-todo-ov-close" title="收起待办通览" style="padding:2px 6px;">✕</button>
+          </div>
+        </div>
+        <div class="todo-ov-subbar">
+          <span>按时间先后顺序排列</span>
+          <div class="seg-group" style="padding:1px;">
+            <button type="button" class="seg-btn active" data-ov-filter="all" style="padding:1px 7px;font-size:10.5px;">全部</button>
+            <button type="button" class="seg-btn" data-ov-filter="pending" style="padding:1px 7px;font-size:10.5px;">未完</button>
+            <button type="button" class="seg-btn" data-ov-filter="done" style="padding:1px 7px;font-size:10.5px;">已完</button>
+          </div>
+        </div>
+        <div class="todo-ov-list" id="todo-ov-list"></div>
+      </aside>
+    </div>
   </div>
 
   <!-- 弹窗 1：单次调课 / 停课 / 课程背景色 -->
@@ -614,7 +638,7 @@
               </div>
             </div>
             <div class="set-row">
-              <div><div>锁定 / 解锁固定防误触</div><div class="set-row-sub">锁定窗口位置大小、防误拖课程，自动下沉固定桌面最底层且免疫 Win+D</div></div>
+              <div><div>锁定 / 解锁固定防误触</div><div class="set-row-sub">锁定窗口位置大小、防误拖课程，自动下沉固定桌面最底层且免疫 Win+D（锁定状态仍可随时增删待办）</div></div>
               <div style="display:flex;gap:7px;align-items:center;">
                 <input type="text" readonly class="shortcut-key-box" id="hk-lock-key" value="Ctrl+Alt+L" title="点击后按下新快捷键" />
                 <label class="ios-switch"><input type="checkbox" id="sw-hk-lock" checked /><span class="ios-switch-track"></span></label>
@@ -674,11 +698,11 @@
         <!-- 设置子页 5：更新与关于 -->
         <div id="set-panel-update" style="display:none;flex-direction:column;gap:10px;">
           <div class="hint-box" style="margin:0;">
-            当前版本：<strong id="upd-cur-ver">v1.6.1</strong><br/>
+            当前版本：<strong id="upd-cur-ver">v1.6.2</strong><br/>
             在线更新仅覆盖程序代码目录，个人课表、多班级课表、调课记录、重要节点倒数日与坚果云配置安全保存在系统目录，绝不丢失。
           </div>
           <div class="hint-box" style="margin:0;font-size:11.5px;">
-            <strong>💡 核心功能亮点</strong>：双图层时间轴叠加 · 月视图默认隐藏日常课表 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
+            <strong>💡 核心功能亮点</strong>：双图层时间轴叠加 · 月视图单双击分流与默认隐藏日常课表 · 右侧待办时间顺序通览 · 个人/最多3班级课表双向同步 · 锁定沉底且免疫 Win+D（仍可增删待办） · 原子写入防丢档 · 重要节点倒数日 · 连堂课智能识别 · 每周/工作日重复待办 · 全屏投屏免打扰。
           </div>
           <div class="field">
             <label>GitHub 更新仓库（如 <code>ocean999/teacher-layer-calendar</code>）或自定义 <code>version.json</code> 地址</label>
@@ -865,7 +889,7 @@
       <span class="dropdown-item-icon"><svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
       <span class="dropdown-item-text">导入课表 / 文件</span>
     </button>
-    <button class="dropdown-item lock-disabled" data-plugin-act="new-memo">
+    <button class="dropdown-item" data-plugin-act="new-memo">
       <span class="dropdown-item-icon"><svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="M9 15h6"/></svg></span>
       <span class="dropdown-item-text">新建待办便签</span>
     </button>
@@ -953,8 +977,8 @@
             <button class="seg-btn" data-memo-filter="done">已完成</button>
           </div>
           <div style="display:flex;gap:6px;">
-            <button class="btn btn-amber lock-disabled" id="btn-memo-mgr-new">+ 新建便签</button>
-            <button class="btn btn-danger lock-disabled" id="btn-memo-clear-done">清理已完成</button>
+            <button class="btn btn-amber" id="btn-memo-mgr-new">+ 新建便签</button>
+            <button class="btn btn-danger" id="btn-memo-clear-done">清理已完成</button>
           </div>
         </div>
         <div class="mgr-list" id="memo-mgr-list"></div>
@@ -983,7 +1007,7 @@
         <button class="btn" id="btn-ai-to-report">📊 去生成本周工作周报</button>
         <div style="display:flex;gap:6px;">
           <button class="btn" data-close="modal-ai-platform">关闭</button>
-          <button class="btn btn-primary lock-disabled" id="btn-ai-parse-add">⚡ 解析并加入待办</button>
+          <button class="btn btn-primary" id="btn-ai-parse-add">⚡ 解析并加入待办</button>
         </div>
       </div>
     </div>

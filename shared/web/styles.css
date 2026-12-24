@@ -634,10 +634,6 @@ body.ui-locked .topbar-left {
 }
 body.ui-locked .course-block,
 body.ui-locked .course-ghost,
-body.ui-locked .work-block,
-body.ui-locked .work-check,
-body.ui-locked .work-resize-handle,
-body.ui-locked .day-col,
 body.ui-locked .time-axis-col,
 body.ui-locked #time-axis-hdr {
   pointer-events: none !important;
@@ -701,7 +697,7 @@ body.compact-short .work-time { font-size: 9.5px; line-height: 1.1; }
   background: var(--glass-pill-hover);
 }
 @media print {
-  .topbar, .layer-bar, .lock-banner, .homeroom-banner, .modal-backdrop, .dropdown-menu, .toast {
+  .topbar, .layer-bar, .lock-banner, .homeroom-banner, .todo-overview-panel, .modal-backdrop, .dropdown-menu, .toast {
     display: none !important;
   }
   #app {
@@ -713,13 +709,141 @@ body.compact-short .work-time { font-size: 9.5px; line-height: 1.1; }
 }
 
 /* 主视图 */
+.workspace-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
 .main-viewport {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   position: relative;
+}
+#btn-todo-overview.active {
+  background: rgba(255, 149, 0, 0.18);
+  border-color: rgba(255, 149, 0, 0.55);
+  color: #c25e00;
+  font-weight: 700;
+}
+[data-theme="dark"] #btn-todo-overview.active {
+  background: rgba(255, 159, 10, 0.28);
+  border-color: rgba(255, 159, 10, 0.62);
+  color: #ffd699;
+}
+.todo-overview-panel {
+  width: 282px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border-soft);
+  background: var(--glass-subbar);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.todo-overview-panel.hidden { display: none; }
+.todo-ov-header {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  background: var(--glass-header);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.todo-ov-subbar {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.todo-ov-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.todo-ov-list::-webkit-scrollbar { width: 5px; }
+.todo-ov-list::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.38); border-radius: 999px; }
+.todo-ov-date-group { display: flex; flex-direction: column; gap: 5px; }
+.todo-ov-date-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-sub);
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.todo-ov-date-hdr:hover { background: var(--glass-pill-hover); }
+.todo-ov-date-hdr.is-today { color: var(--today-accent); background: var(--today-hdr-bg); }
+.todo-ov-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  border-left: 3.5px solid var(--apple-orange);
+  background: var(--glass-pill);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.todo-ov-item:hover {
+  background: var(--glass-pill-hover);
+  border-color: var(--border-strong);
+  transform: translateX(-1px);
+}
+.todo-ov-item.urgent { border-left-color: var(--apple-red); background: rgba(255, 59, 48, 0.08); }
+.todo-ov-item.done { opacity: 0.56; }
+.todo-ov-item.done .todo-ov-title { text-decoration: line-through; }
+.todo-ov-check { cursor: pointer; font-size: 13px; line-height: 1.2; flex-shrink: 0; user-select: none; }
+.todo-ov-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.todo-ov-time { font-size: 10.5px; font-weight: 700; color: var(--apple-orange); display: flex; align-items: center; gap: 5px; }
+.todo-ov-item.urgent .todo-ov-time { color: var(--apple-red); }
+.todo-ov-title { font-size: 12px; font-weight: 600; color: var(--text-main); line-height: 1.32; word-break: break-word; }
+.todo-ov-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; opacity: 0.72; }
+.todo-ov-item:hover .todo-ov-actions { opacity: 1; }
+.todo-ov-act-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1;
+}
+.todo-ov-act-btn:hover { background: rgba(0, 122, 255, 0.12); color: var(--apple-blue); }
+.todo-ov-act-btn.del:hover { background: rgba(255, 59, 48, 0.14); color: var(--apple-red); }
+@media (max-width: 760px) {
+  .todo-overview-panel {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 60;
+    width: min(86vw, 290px);
+    background: var(--glass-modal);
+    backdrop-filter: blur(22px);
+    box-shadow: -10px 0 28px rgba(15, 23, 42, 0.2);
+  }
 }
 
 .timeline-header {
@@ -1050,6 +1174,7 @@ body.compact-short .work-time { font-size: 9.5px; line-height: 1.1; }
   gap: 3px;
   overflow: hidden;
   cursor: pointer;
+  user-select: none;
   transition: all 0.15s;
 }
 .month-cell:hover { background: var(--glass-pill-hover); border-color: var(--border-strong); }
@@ -1094,7 +1219,8 @@ body.compact-short .work-time { font-size: 9.5px; line-height: 1.1; }
 
 .month-entry-list { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
 .month-pill { font-size: 10.5px; padding: 1px 5px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
-.month-pill.work { background: var(--apple-orange); color: #fff; font-weight: 600; }
+.month-pill.work { background: var(--apple-orange); color: #fff; font-weight: 600; cursor: pointer; }
+.month-pill.work:hover { filter: brightness(1.07); }
 .month-pill.work.urgent { background: var(--apple-red); color: #fff; }
 .month-pill.course-item { background: rgba(0, 122, 255, 0.14); color: var(--apple-blue); font-weight: 500; }
 .month-pill.course-item.moved { background: rgba(255, 204, 0, 0.25); color: var(--text-main); }

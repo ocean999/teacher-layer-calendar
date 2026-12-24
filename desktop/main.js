@@ -115,6 +115,7 @@ function createDefaultState() {
         showEvening: false, // 是否展示晚自习
         showWeekend: false, // 是否展示周末
         monthShowCourse: false, // 月视图默认不显示日常固定课表
+        todoOverviewOpen: false, // 右侧待办事件通览列默认收起
         locked: false, // 锁定固定防误触模式
         timeStartHour: 7.5,
         timeEndHour: 17.5,
@@ -492,7 +493,7 @@ function ensureWinZHelper() {
     '  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);',
     '  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);',
     '  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);',
-    '  [DllImport("user32.dll")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);',
+    '  [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);',
     '  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr FindWindow(string cls, string win);',
     '  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string win);',
     '  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);',
@@ -504,14 +505,16 @@ function ensureWinZHelper() {
     '  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int pvAttr, int cbAttr);',
     '  public static volatile IntPtr LockedHwnd = IntPtr.Zero;',
     '  public static volatile IntPtr SelfHwnd = IntPtr.Zero;',
+    '  public static volatile bool PinDesktopMode = true;',
     '  private static bool tempTopmost = false;',
     '  private static int lastFs = -1;',
     '  public static void SetExTool(IntPtr h, bool tool) {',
-    '    int ex = GetWindowLong(h, -20);',
-    '    if (tool) ex = (ex | 0x00000080) & ~0x00040000;',
-    '    else ex = (ex & ~0x00000080) | 0x00040000;',
-    '    SetWindowLong(h, -20, ex);',
-    '    SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0037);',
+    '    int prev = GetWindowLong(h, -20);',
+    '    int ex = tool ? ((prev | 0x00000080) & ~0x00040000) : ((prev & ~0x00000080) | 0x00040000);',
+    '    if (ex != prev) {',
+    '      SetWindowLong(h, -20, ex);',
+    '      SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0037);',
+    '    }',
     '  }',
     '  public static IntPtr FindDesktopHost() {',
     '    IntPtr prog = FindWindow("Progman", null);',
@@ -575,21 +578,26 @@ function ensureWinZHelper() {
     '    LockedHwnd = h;',
     '    if (h == IntPtr.Zero || !IsWindow(h)) return;',
     '    SetExTool(h, true);',
+    '    try { SetWindowLongPtr(h, -8, IntPtr.Zero); } catch {}',
     '    IntPtr host = FindDesktopHost();',
-    '    if (host != IntPtr.Zero) try { SetWindowLongPtr(h, -8, host); } catch {}',
     '    SinkBottom(h, host);',
     '  }',
     '  public static void ApplyUnlock(IntPtr h, bool clearTool) {',
     '    LockedHwnd = IntPtr.Zero;',
-    '    if (tempTopmost && h != IntPtr.Zero && IsWindow(h)) {',
-    '      SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x0413);',
-    '      tempTopmost = false;',
-    '    }',
     '    if (h == IntPtr.Zero || !IsWindow(h)) return;',
+    '    SelfHwnd = h;',
     '    try { SetWindowLongPtr(h, -8, IntPtr.Zero); } catch {}',
     '    if (clearTool) SetExTool(h, false);',
-    '    SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x0003);',
-    '    SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0043);',
+    '    IntPtr host = FindDesktopHost();',
+    '    bool desktopTopmost = host != IntPtr.Zero && ((GetWindowLong(host, -20) & 0x0008) != 0);',
+    '    if (desktopTopmost && PinDesktopMode) {',
+    '      tempTopmost = true;',
+    '      SetWindowPos(h, (IntPtr)(-1), 0, 0, 0, 0, 0x0043);',
+    '    } else {',
+    '      tempTopmost = false;',
+    '      SetWindowPos(h, (IntPtr)(-2), 0, 0, 0, 0, 0x0003);',
+    '      SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0043);',
+    '    }',
     '    BringWindowToTop(h);',
     '    SetForegroundWindow(h);',
     '  }',
@@ -634,6 +642,28 @@ function ensureWinZHelper() {
     '                SinkBottom(h, host);',
     '              }',
     '            }',
+    '          } else if (SelfHwnd != IntPtr.Zero && IsWindow(SelfHwnd)) {',
+    '            IntPtr sh = SelfHwnd;',
+    '            if (PinDesktopMode && IsIconic(sh)) ShowWindow(sh, 4);',
+    '            if (IsWindowVisible(sh) && !IsIconic(sh)) {',
+    '              IntPtr host = FindDesktopHost();',
+    '              bool desktopTopmost = host != IntPtr.Zero && ((GetWindowLong(host, -20) & 0x0008) != 0);',
+    '              if (PinDesktopMode && desktopTopmost) {',
+    '                if (!tempTopmost) {',
+    '                  SetWindowPos(sh, (IntPtr)(-1), 0, 0, 0, 0, 0x0413);',
+    '                  tempTopmost = true;',
+    '                }',
+    '              } else {',
+    '                if (tempTopmost) {',
+    '                  SetWindowPos(sh, (IntPtr)(-2), 0, 0, 0, 0, 0x0413);',
+    '                  tempTopmost = false;',
+    '                }',
+    '                if (host != IntPtr.Zero && IsWindowBelow(sh, host)) {',
+    '                  IntPtr prev = GetWindow(host, 3);',
+    '                  SetWindowPos(sh, prev != IntPtr.Zero ? prev : IntPtr.Zero, 0, 0, 0, 0, 0x0413);',
+    '                }',
+    '              }',
+    '            }',
     '          }',
     '          if ((tick++ % 10) == 0) {',
     '            int fs = CheckOtherFullscreen();',
@@ -662,7 +692,12 @@ function ensureWinZHelper() {
     'while (($line = [Console]::In.ReadLine()) -ne $null) {',
     '  $parts = $line.Trim().Split(" ")',
     '  if ($parts.Length -lt 2) { continue }',
-    '  $cmd = $parts[0]; $h = [IntPtr]([Int64]$parts[1])',
+    '  $cmd = $parts[0];',
+    '  if ($cmd -eq "PIN") {',
+    '    [WinZ]::PinDesktopMode = ($parts[1] -eq "1")',
+    '    continue',
+    '  }',
+    '  $h = [IntPtr]([Int64]$parts[1])',
     '  if ($cmd -eq "SELF") {',
     '    [WinZ]::SelfHwnd = $h',
     '  } elseif ($cmd -eq "LOCK" -or $cmd -eq "BOTTOM") {',
@@ -673,8 +708,15 @@ function ensureWinZHelper() {
     '  }',
     '}',
   ].join('\n');
-  const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
-  winZProc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
+  const winZScriptPath = path.join(app.getPath('userData'), 'winz-helper.ps1');
+  try {
+    fs.mkdirSync(path.dirname(winZScriptPath), { recursive: true });
+    fs.writeFileSync(winZScriptPath, psScript, 'utf8');
+  } catch (err) {
+    writeCrashLog('winz-write', err && err.stack ? err.stack : String(err));
+    return null;
+  }
+  winZProc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', winZScriptPath], {
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -760,17 +802,22 @@ function scheduleReassertBottom(delayMs = 45) {
   }, Math.max(delayMs + 95, 140));
 }
 
+function shouldBlockMinimize(ui) {
+  return isLocked || (ui?.desktopPin !== false);
+}
+
 function setDesktopLock(locked) {
   isLocked = !!locked;
   const cur = loadState();
   cur.config.ui.locked = isLocked;
   saveState(cur);
   if (mainWindow && !mainWindow.isDestroyed()) {
-    // 锁定后固定窗口位置与长宽高、禁用最小化，并自动下沉固定在桌面最底层且免疫 Win+D；解锁才恢复正常窗口层级
-    try { mainWindow.setMinimizable(!isLocked); } catch {}
+    // 锁定后固定窗口位置与长宽高、禁用最小化，并自动下沉固定在桌面最底层且免疫 Win+D；贴桌面模式下解锁也不允许意外最小化，避免无任务栏图标时消失
+    try { mainWindow.setMinimizable(!shouldBlockMinimize(cur.config.ui)); } catch {}
     mainWindow.setMovable(!isLocked);
     mainWindow.setResizable(!isLocked);
     mainWindow.setSkipTaskbar(isLocked ? true : !!cur.config.ui.desktopPin);
+    sendWinZCommand('PIN', cur.config.ui.desktopPin !== false ? '1' : '0');
     applyWindowBottomPin(isLocked);
     mainWindow.webContents.send('win:lock-changed', isLocked);
   }
@@ -990,7 +1037,7 @@ function createWindow() {
     transparent: true,
     hasShadow: false,
     skipTaskbar: isLocked ? true : !!st.config.ui.desktopPin,
-    minimizable: !isLocked,
+    minimizable: !shouldBlockMinimize(st.config.ui),
     resizable: !isLocked,
     movable: !isLocked,
     backgroundColor: '#00000000',
@@ -1018,13 +1065,14 @@ function createWindow() {
     if (isLocked) scheduleReassertBottom(45);
   });
   mainWindow.on('minimize', (e) => {
-    if (isLocked) {
+    if (shouldBlockMinimize(loadState().config?.ui)) {
       e.preventDefault();
       try { mainWindow.restore(); } catch {}
-      scheduleReassertBottom(20);
+      if (isLocked) scheduleReassertBottom(20);
     }
   });
   mainWindow.webContents.once('did-finish-load', () => {
+    sendWinZCommand('PIN', loadState().config?.ui?.desktopPin !== false ? '1' : '0');
     sendWinZCommand('SELF', getMainHwndDecimal());
     if (isLocked) applyWindowBottomPin(true);
   });
@@ -1168,6 +1216,8 @@ function registerIpc() {
     if (typeof opts.desktopPin === 'boolean' && mainWindow) {
       cur.config.ui.desktopPin = opts.desktopPin;
       if (!isLocked) mainWindow.setSkipTaskbar(opts.desktopPin);
+      try { mainWindow.setMinimizable(!shouldBlockMinimize(cur.config.ui)); } catch {}
+      sendWinZCommand('PIN', opts.desktopPin ? '1' : '0');
     }
     if (typeof opts.autoLaunch === 'boolean') {
       cur.config.ui.autoLaunch = opts.autoLaunch;

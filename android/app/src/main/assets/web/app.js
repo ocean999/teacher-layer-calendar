@@ -54,6 +54,7 @@
     showEvening: false,
     showWeekend: false,
     monthShowCourse: false,
+    todoOverviewOpen: false,
     showWeekNum: true,
     restWeekdays: [6, 7],
     showStatutory: true,
@@ -915,8 +916,8 @@
     if (lockBtn) {
       lockBtn.classList.toggle('btn-lock-active', isUiLocked);
       lockBtn.title = isUiLocked
-        ? `当前已锁定并固定在桌面最底层，点击立即解锁恢复正常（或按 ${lockKeyLabel}）`
-        : '点击锁定防误触并自动下沉固定在桌面最底层';
+        ? `当前已锁定并固定在桌面最底层（防 Win+D、锁死课表，仍可增删待办），点击解锁恢复正常（或按 ${lockKeyLabel}）`
+        : '点击锁定防误触并自动下沉固定在桌面最底层（锁定时仍可随时增删待办）';
     }
     if (lockSvg) {
       lockSvg.innerHTML = isUiLocked
@@ -1035,6 +1036,7 @@
     renderNextCountdown();
     renderCountdownPill();
     if (typeof renderInbox === 'function') renderInbox();
+    if (typeof renderTodoOverview === 'function') renderTodoOverview();
 
     const vp = document.getElementById('main-viewport');
     if (currentView === 'month') renderMonthView(vp);
@@ -1277,6 +1279,7 @@
     bindTimelineInteractions(range);
   }
 
+  let monthCellClickTimer = null;
   function renderMonthView(container) {
     const ui = appState.config.ui;
     const y = anchorDate.getFullYear(), m = anchorDate.getMonth(), todayStr = fmtDate(new Date());
@@ -1296,10 +1299,10 @@
 
     const showMonthCourse = homeroomOn ? true : !!ui.monthShowCourse;
     const tipText = homeroomOn
-      ? '🏫 班级课表月览（点击任意日期可进入该周明细）'
+      ? '🏫 班级课表月览（单击日期进入周详细视图 · 双击日期留在本页添加待办）'
       : (!showMonthCourse
-          ? '✨ 已默认隐藏日常固定课表，仅突出跨月待办事项与节假日（点击任意日期进入周视图）'
-          : '📚 当前已显示月度日常课表（点击右侧按钮可切回“不显示课表”）');
+          ? '✨ 已默认隐藏日常固定课表，仅突出跨月待办与节假日（单击日期进入周详细视图 · 双击日期留在本页添加待办）'
+          : '📚 当前已显示月度日常课表（单击日期进入周详细视图 · 双击日期留在本页添加待办）');
     const toolbarBtn = homeroomOn
       ? ''
       : `<button type="button" class="toggle-chip ${showMonthCourse ? 'active' : ''}" id="btn-month-course" title="${showMonthCourse ? '点击切回默认“不显示课表”，隐藏每天重复的固定课' : '默认不显示日常重复课表；点击可临时展开课表'}">${showMonthCourse ? '📚 显示课表：开' : '🙈 不显示课表'}</button>`;
@@ -1352,7 +1355,7 @@
           works.slice(0, maxWorkPills).forEach((wk, idx) => {
             const isRolled = (wk.repeat || 'none') === 'none' && wk.date !== ds;
             const repIcon = (wk.repeat && wk.repeat !== 'none') ? '↻' : '';
-            pills.push(`<div class="month-pill work ${wk.urgent ? 'urgent' : ''}">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repIcon}${formatWorkPrefix(idx)}${wk.start} ${escapeHtml(wk.title)}</div>`);
+            pills.push(`<div class="month-pill work ${wk.urgent ? 'urgent' : ''}" data-mwork-id="${wk.id}" title="点击直接编辑或删除该待办">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repIcon}${formatWorkPrefix(idx)}${wk.start} ${escapeHtml(wk.title)}</div>`);
           });
           if (!showMonthCourse && works.length > maxWorkPills) {
             pills.push(`<div class="month-pill" style="color:var(--text-muted);">+${works.length - maxWorkPills} 项待办</div>`);
@@ -1407,11 +1410,34 @@
       await persistAndScheduleSync(false);
       showToast(ui.monthShowCourse ? '📚 月视图：已临时展开日常课表' : '🙈 月视图：已隐藏日常课表，仅聚焦待办与节假日');
     });
+    container.querySelectorAll('[data-mwork-id]').forEach(pill => {
+      pill.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (monthCellClickTimer) { clearTimeout(monthCellClickTimer); monthCellClickTimer = null; }
+        openWorkModal(pill.dataset.mworkId);
+      });
+      pill.addEventListener('dblclick', (e) => e.stopPropagation());
+    });
     container.querySelectorAll('[data-month-date]').forEach(el => {
-      el.addEventListener('click', () => {
-        anchorDate = parseDate(el.dataset.monthDate);
-        currentView = window.innerWidth <= 720 ? 'day' : 'week';
-        render();
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-mwork-id]')) return;
+        const ds = el.dataset.monthDate;
+        if (monthCellClickTimer) clearTimeout(monthCellClickTimer);
+        monthCellClickTimer = setTimeout(() => {
+          monthCellClickTimer = null;
+          anchorDate = parseDate(ds);
+          currentView = window.innerWidth <= 720 ? 'day' : 'week';
+          render();
+        }, 220);
+      });
+      el.addEventListener('dblclick', async (e) => {
+        if (e.target.closest('[data-mwork-id]')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (monthCellClickTimer) { clearTimeout(monthCellClickTimer); monthCellClickTimer = null; }
+        const ds = el.dataset.monthDate;
+        if (appState.config.ui.homeroomMode) await setHomeroomMode(false);
+        openWorkModal(null, { date: ds, start: '11:00', end: '12:00' });
       });
     });
   }
@@ -2516,8 +2542,8 @@
           </div>
         </div>
         <div style="display:flex;gap:4px;">
-          <button class="btn lock-disabled" style="padding:2px 8px;font-size:11px;" data-mm-edit="${w.id}">编辑</button>
-          <button class="btn btn-danger lock-disabled" style="padding:2px 8px;font-size:11px;" data-mm-del="${w.id}">删</button>
+          <button class="btn" style="padding:2px 8px;font-size:11px;" data-mm-edit="${w.id}">编辑</button>
+          <button class="btn btn-danger" style="padding:2px 8px;font-size:11px;" data-mm-del="${w.id}">删</button>
         </div>
       </div>`;
     }).join('');
@@ -3908,7 +3934,7 @@
       appState.config.ui.locked = nextLocked;
       await window.SyncBridge.setDesktopOptions({ locked: nextLocked });
       await persistAndScheduleSync(false);
-      showToast(nextLocked ? '🔒 已锁定并自动下沉固定在桌面最底层（再次点击右上角锁按钮才恢复正常）' : '🔓 已解锁：已脱离桌面最底层，恢复正常窗口层级与编辑拖动');
+      showToast(nextLocked ? '🔒 已锁定并下沉固定在桌面最底层（防 Win+D、锁死课表，仍可随时增删待办）' : '🔓 已解锁：恢复正常窗口层级与课表编辑，点击桌面空白处不自动最小化');
     };
     document.getElementById('btn-lock').addEventListener('click', toggleLock);
 
@@ -4365,6 +4391,32 @@
     document.getElementById('btn-inbox-add').addEventListener('click', addInboxEntry);
     document.getElementById('inbox-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') addInboxEntry(); });
 
+    // 右侧待办事件通览列（按时间先后顺序排列，锁定状态下仍可使用）
+    document.getElementById('btn-todo-overview')?.addEventListener('click', async () => {
+      appState.config.ui.todoOverviewOpen = !appState.config.ui.todoOverviewOpen;
+      renderTodoOverview(!!appState.config.ui.todoOverviewOpen);
+      updateResponsiveLayout();
+      if (currentView !== 'month') render();
+      await persistAndScheduleSync(false);
+    });
+    document.getElementById('btn-todo-ov-close')?.addEventListener('click', async () => {
+      appState.config.ui.todoOverviewOpen = false;
+      renderTodoOverview(false);
+      updateResponsiveLayout();
+      if (currentView !== 'month') render();
+      await persistAndScheduleSync(false);
+    });
+    document.getElementById('btn-todo-ov-add')?.addEventListener('click', async () => {
+      if (appState.config.ui.homeroomMode) await setHomeroomMode(false);
+      openWorkModal(null, { date: fmtDate(anchorDate), start: '11:00', end: '12:00' });
+    });
+    document.querySelectorAll('[data-ov-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        todoOverviewFilter = btn.dataset.ovFilter || 'all';
+        renderTodoOverview(false);
+      });
+    });
+
     // 上课前 5 分钟 & 待办到点提醒开关与试听
     document.getElementById('opt-reminder').addEventListener('change', async (e) => {
       appState.config.ui.reminderEnabled = !!e.target.checked;
@@ -4415,6 +4467,179 @@
       closeModal('modal-day-mode'); render(); await persistAndScheduleSync(false);
       showToast(`↩ 已恢复 ${activeDayModeDate.slice(5)} 正常排课`);
     });
+  }
+
+  let todoOverviewFilter = 'all';
+  let todoOvClickTimer = null;
+
+  function resolveWorkOverviewDate(w, todayStr) {
+    const rep = w.repeat || 'none';
+    if (rep === 'none') return w.date || todayStr;
+    const base = parseDate(todayStr);
+    for (let offset = 0; offset <= 21; offset++) {
+      const cand = fmtDate(addDays(base, offset));
+      if (doesWorkMatchDate(w, cand)) return cand;
+    }
+    return w.date || todayStr;
+  }
+
+  function renderTodoOverview(autoScrollToCurrent = false) {
+    const panel = document.getElementById('todo-overview-panel');
+    const listEl = document.getElementById('todo-ov-list');
+    const btn = document.getElementById('btn-todo-overview');
+    const cntEl = document.getElementById('todo-ov-count');
+    if (!panel || !listEl || !btn || !appState) return;
+
+    const isOpen = !!appState.config.ui.todoOverviewOpen;
+    const todayStr = fmtDate(new Date());
+    const todayDate = parseDate(todayStr);
+    const yesterdayStr = fmtDate(addDays(todayDate, -1));
+    const tomorrowStr = fmtDate(addDays(todayDate, 1));
+
+    const entries = (appState.data.works || [])
+      .filter(w => !w.deleted)
+      .map(w => {
+        const effectiveDate = resolveWorkOverviewDate(w, todayStr);
+        return { w, effectiveDate, done: isWorkDoneOnDate(w, effectiveDate) };
+      });
+    const pendingCnt = entries.filter(e => !e.done).length;
+    btn.classList.toggle('active', isOpen);
+    btn.textContent = pendingCnt ? `📋 待办通览(${pendingCnt})` : '📋 待办通览';
+    panel.classList.toggle('hidden', !isOpen);
+    document.querySelectorAll('[data-ov-filter]').forEach(b => {
+      b.classList.toggle('active', b.dataset.ovFilter === todoOverviewFilter);
+    });
+
+    const filtered = entries.filter(it => {
+      if (todoOverviewFilter === 'pending') return !it.done;
+      if (todoOverviewFilter === 'done') return it.done;
+      return true;
+    }).sort((a, b) =>
+      a.effectiveDate.localeCompare(b.effectiveDate) ||
+      (toMin(a.w.start) - toMin(b.w.start)) ||
+      (toMin(a.w.end) - toMin(b.w.end))
+    );
+
+    if (cntEl) cntEl.textContent = `共 ${filtered.length} 项`;
+    if (!isOpen) return;
+
+    if (!filtered.length) {
+      const emptyTxt = todoOverviewFilter === 'done'
+        ? '暂无已完成的待办事项'
+        : (todoOverviewFilter === 'pending' ? '🎉 所有待办都已完成啦！' : '暂无待办事项，点击右上角「+ 新建」添加');
+      listEl.innerHTML = `<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:28px 12px;line-height:1.6;">${emptyTxt}</div>`;
+      return;
+    }
+
+    const groups = [];
+    for (const item of filtered) {
+      let last = groups[groups.length - 1];
+      if (!last || last.date !== item.effectiveDate) {
+        last = { date: item.effectiveDate, items: [] };
+        groups.push(last);
+      }
+      last.items.push(item);
+    }
+
+    let currentMarked = false;
+    listEl.innerHTML = groups.map(g => {
+      const d = parseDate(g.date);
+      const isToday = g.date === todayStr;
+      const relTag = isToday ? '今天' : (g.date === tomorrowStr ? '明天' : (g.date === yesterdayStr ? '昨天' : (g.date < todayStr ? '已过' : '')));
+      const anchorAttr = (!currentMarked && g.date >= todayStr) ? (currentMarked = true, 'data-ov-anchor="current"') : '';
+      const relHtml = relTag
+        ? `<span style="font-size:10px;padding:0 5px;border-radius:999px;font-weight:600;${isToday ? 'background:rgba(0,122,255,0.16);color:var(--today-accent);' : 'color:var(--text-muted);'}">${relTag}</span>`
+        : '';
+      const itemsHtml = g.items.map(({ w, effectiveDate, done }, idx) => {
+        const rep = w.repeat || 'none';
+        const repTag = REPEAT_BADGE_MAP[rep]
+          ? `<span style="font-size:10px;color:var(--apple-blue);margin-left:4px;">${REPEAT_BADGE_MAP[rep]}</span>`
+          : '';
+        const tip = `单击定位到日历该日 · 双击编辑待办${w.note ? '\n备注：' + w.note : ''}`;
+        return `
+          <div class="todo-ov-item ${w.urgent ? 'urgent' : ''} ${done ? 'done' : ''}" data-ov-item="${w.id}" data-ov-date="${effectiveDate}" title="${escapeAttr(tip)}">
+            <span class="todo-ov-check" data-ov-done="${w.id}" data-ov-eff="${effectiveDate}" title="${done ? '标记为未完成' : '标记为已完成'}">${done ? '☑' : '☐'}</span>
+            <div class="todo-ov-main">
+              <div class="todo-ov-time">
+                <span>${w.start} - ${w.end}</span>
+                ${w.urgent ? '<span style="font-size:10px;padding:0 4px;border-radius:4px;background:rgba(255,59,48,0.16);color:var(--apple-red);">重要</span>' : ''}
+              </div>
+              <div class="todo-ov-title">${formatWorkPrefix(idx)}${escapeHtml(w.title)}${repTag}</div>
+            </div>
+            <div class="todo-ov-actions">
+              <button type="button" class="todo-ov-act-btn" data-ov-edit="${w.id}" title="编辑待办">✎</button>
+              <button type="button" class="todo-ov-act-btn del" data-ov-del="${w.id}" title="删除待办">✕</button>
+            </div>
+          </div>`;
+      }).join('');
+      return `
+        <div class="todo-ov-date-group" ${anchorAttr}>
+          <div class="todo-ov-date-hdr ${isToday ? 'is-today' : ''}" data-ov-jump-date="${g.date}" title="点击定位左侧日历到 ${g.date}">
+            <span>${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS_CN[d.getDay()]}</span>
+            ${relHtml}
+          </div>
+          ${itemsHtml}
+        </div>`;
+    }).join('');
+
+    listEl.querySelectorAll('[data-ov-done]').forEach(el => el.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const w = (appState.data.works || []).find(x => x.id === el.dataset.ovDone);
+      if (!w) return;
+      const nowDone = toggleWorkDoneOnDate(w, el.dataset.ovEff || w.date || todayStr);
+      w.updatedAt = Date.now();
+      if (nowDone && appState.config.ui.doneSound !== 'none') playSoundEffect(appState.config.ui.doneSound);
+      render();
+      await persistAndScheduleSync();
+    }));
+    listEl.querySelectorAll('[data-ov-edit]').forEach(el => el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
+      openWorkModal(el.dataset.ovEdit);
+    }));
+    listEl.querySelectorAll('[data-ov-del]').forEach(el => el.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
+      const w = (appState.data.works || []).find(x => x.id === el.dataset.ovDel);
+      if (w) {
+        w.deleted = true;
+        w.updatedAt = Date.now();
+        render();
+        await persistAndScheduleSync();
+        showToast('已删除待办事项');
+      }
+    }));
+    listEl.querySelectorAll('[data-ov-jump-date]').forEach(el => el.addEventListener('click', () => {
+      const ds = el.dataset.ovJumpDate;
+      anchorDate = parseDate(ds);
+      render();
+      showToast(`📅 已定位到 ${ds}`);
+    }));
+    listEl.querySelectorAll('[data-ov-item]').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('[data-ov-done], [data-ov-edit], [data-ov-del]')) return;
+        const ds = el.dataset.ovDate;
+        if (todoOvClickTimer) clearTimeout(todoOvClickTimer);
+        todoOvClickTimer = setTimeout(() => {
+          todoOvClickTimer = null;
+          anchorDate = parseDate(ds);
+          render();
+          showToast(`📅 已定位到 ${ds}`);
+        }, 210);
+      });
+      el.addEventListener('dblclick', (e) => {
+        if (e.target.closest('[data-ov-done], [data-ov-edit], [data-ov-del]')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
+        openWorkModal(el.dataset.ovItem);
+      });
+    });
+
+    if (autoScrollToCurrent) {
+      const curGrp = listEl.querySelector('[data-ov-anchor="current"]');
+      if (curGrp) curGrp.scrollIntoView({ block: 'nearest' });
+    }
   }
 
   function renderInbox() {
