@@ -57,10 +57,20 @@ function maskStateForLan(st) {
   };
 }
 
+function randomPairCode() {
+  return String(Math.floor(100000 + Math.random() * 900000));
+}
+
 function createLanServer({ webDir, port = 18765, getState, saveState, doSync, doTestWebDav, notifyDesktopRefresh }) {
   let server = null;
   let activePort = port;
   let isListening = false;
+  let pairCode = randomPairCode();
+
+  function refreshPairCode() {
+    pairCode = randomPairCode();
+    return pairCode;
+  }
 
   function start() {
     if (server) return getInfo();
@@ -72,12 +82,24 @@ function createLanServer({ webDir, port = 18765, getState, saveState, doSync, do
         const pathname = urlObj.pathname;
 
         // API 路由（供手机端局域网直连，绕过浏览器 CORS 直接走 Node 同步坚果云）
+        if (pathname === '/api/pair-info' && req.method === 'GET') {
+          const stNow = getState();
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ running: true, pairCodeRequired: !!stNow?.config?.ui?.lanRequireCode }));
+          return;
+        }
         if (pathname === '/api/state' && req.method === 'GET') {
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(JSON.stringify(maskStateForLan(getState())));
           return;
         }
         if (pathname === '/api/save' && req.method === 'POST') {
+          const stNow = getState();
+          if (stNow?.config?.ui?.lanRequireCode && String(req.headers['x-pair-code'] || '').trim() !== pairCode) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, message: '配对码校验失败，请在电脑端查看最新 6 位局域网配对码' }));
+            return;
+          }
           const body = await readJsonBody(req);
           const next = saveState(body);
           const masked = maskStateForLan(next);
@@ -87,6 +109,12 @@ function createLanServer({ webDir, port = 18765, getState, saveState, doSync, do
           return;
         }
         if (pathname === '/api/sync' && req.method === 'POST') {
+          const stNow = getState();
+          if (stNow?.config?.ui?.lanRequireCode && String(req.headers['x-pair-code'] || '').trim() !== pairCode) {
+            res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, message: '配对码校验失败，请在电脑端查看最新 6 位局域网配对码' }));
+            return;
+          }
           const body = await readJsonBody(req);
           const result = await doSync(body && body.data ? body.data : null);
           if (result.ok && notifyDesktopRefresh) notifyDesktopRefresh(result.state);
@@ -151,11 +179,12 @@ function createLanServer({ webDir, port = 18765, getState, saveState, doSync, do
     return {
       running: active,
       port: activePort,
+      pairCode,
       urls: active ? ips.map(ip => `http://${ip}:${activePort}`) : [],
     };
   }
 
-  return { start, stop, getInfo };
+  return { start, stop, getInfo, refreshPairCode };
 }
 
 module.exports = { createLanServer, getLanIps, maskStateForLan };

@@ -38,10 +38,10 @@
     fontFamily: 'system',
     fontSize: 13,
     textMainColor: '',
-    todayAccent: '#007aff',
+    todayAccent: '#ff3b30',
     restColBg: '',
-    holidayColor: '#e11d48',
-    solarTermColor: '#16a34a',
+    holidayColor: '#ff3b30',
+    solarTermColor: '#248a3d',
     autoLaunch: false,
     desktopPin: true,
     lanEnabled: true,
@@ -66,6 +66,10 @@
     showDoneWork: true,
     doneToBottom: true,
     autoRollover: false,
+    repeatNagEnabled: true,
+    webhookType: 'bark',
+    webhookUrl: '',
+    privacyPin: '',
     doneSound: 'ding',
     remSound: 'chime',
     hotkeys: {
@@ -111,21 +115,53 @@
     return '';
   }
 
-  const REPEAT_BADGE_MAP = { weekly: '↻每周', biweekly: '↻隔周', workdays: '↻工作日' };
+  const REPEAT_BADGE_MAP = {
+    daily: '每天',
+    weekly: '每周',
+    biweekly: '隔周',
+    workdays: '工作日',
+    statutoryWorkday: '法定工作日',
+    monthly: '每月',
+    yearly: '每年',
+    lunarYearly: '农历每年',
+  };
+
+  function isStatutoryWorkday(ds) {
+    const dayOv = appState?.data?.dayOverrides && appState.data.dayOverrides[ds];
+    if (dayOv) return dayOv.type === 'makeup';
+    const customStat = appState?.data?.customStatutory && appState.data.customStatutory[ds];
+    if (customStat) return customStat.type === 'work';
+    const stat = CN_STATUTORY_MAP[ds];
+    if (stat) return stat.type === 'work';
+    const wd = getIsoWeekday(parseDate(ds));
+    return wd >= 1 && wd <= 5;
+  }
 
   function doesWorkMatchDate(w, ds) {
     if (!w || w.deleted) return false;
     const rep = w.repeat || 'none';
     if (rep === 'none') return w.date === ds;
     if (!w.date || ds < w.date) return false;
-    if (rep === 'weekly') return getIsoWeekday(parseDate(w.date)) === getIsoWeekday(parseDate(ds));
+    if (w.repeatUntil && ds > w.repeatUntil) return false;
+    const base = parseDate(w.date);
+    const cur = parseDate(ds);
+    if (rep === 'daily') return true;
+    if (rep === 'weekly') return getIsoWeekday(base) === getIsoWeekday(cur);
     if (rep === 'biweekly') {
-      const diffDays = Math.round((parseDate(ds) - parseDate(w.date)) / 86400000);
+      const diffDays = Math.round((cur - base) / 86400000);
       return diffDays >= 0 && diffDays % 14 === 0;
     }
     if (rep === 'workdays') {
-      const wd = getIsoWeekday(parseDate(ds));
+      const wd = getIsoWeekday(cur);
       return wd >= 1 && wd <= 5;
+    }
+    if (rep === 'statutoryWorkday') return isStatutoryWorkday(ds);
+    if (rep === 'monthly') return cur.getDate() === base.getDate();
+    if (rep === 'yearly') return cur.getMonth() === base.getMonth() && cur.getDate() === base.getDate();
+    if (rep === 'lunarYearly') {
+      const bl = getLunarParts(base);
+      const cl = getLunarParts(cur);
+      return !!(bl && cl && bl.m === cl.m && bl.d === cl.d && bl.isLeap === cl.isLeap);
     }
     return w.date === ds;
   }
@@ -280,7 +316,8 @@
       else lunarFest = ({ '1-1': '春节', '1-15': '元宵', '5-5': '端午', '7-7': '七夕', '8-15': '中秋', '9-9': '重阳', '12-8': '腊八' })[`${lp.m}-${lp.d}`] || '';
     }
     const dayOv = appState?.data?.dayOverrides && appState.data.dayOverrides[ds];
-    const stat = ui.showStatutory !== false ? CN_STATUTORY_MAP[ds] : null;
+    const customStat = appState?.data?.customStatutory && appState.data.customStatutory[ds];
+    const stat = ui.showStatutory !== false ? (customStat || CN_STATUTORY_MAP[ds]) : null;
     let tagType = null, festLabel = '';
     if (dayOv) {
       tagType = dayOv.type === 'holiday' ? 'rest' : 'work';
@@ -352,7 +389,11 @@
     return 'sky';
   }
 
-  function showToast(msg) {
+  function showToast(msg, canUndo = false) {
+    if (window.TLCv2 && typeof window.TLCv2.toast === 'function') {
+      window.TLCv2.toast(msg, canUndo);
+      return;
+    }
     const el = document.getElementById('toast');
     el.textContent = msg;
     el.classList.add('show');
@@ -475,7 +516,7 @@
   function addNewClassTimetable(nameRaw) {
     const list = ensureClassTimetables();
     if (list.length >= 3) {
-      showToast('⚠️ 最多支持管理 3 个班级课表');
+      showToast('最多支持管理 3 个班级课表');
       return null;
     }
     const n = list.length + 1;
@@ -689,7 +730,7 @@
       return;
     }
     isSyncing = true;
-    updateSyncBadge('syncing', '☁ 同步中…');
+    updateSyncBadge('syncing', '同步中…');
     try {
       const res = await window.SyncBridge.syncWebDav(appState);
       if (res && res.ok && res.state) {
@@ -700,11 +741,11 @@
         pushAndroidWidgetSummary();
         if (!silent) showToast('坚果云四文件双向同步完成');
       } else {
-        updateSyncBadge('err', '☁ 同步失败');
+        updateSyncBadge('err', '同步失败');
         if (!silent) showToast(res?.message || '同步失败');
       }
     } catch (err) {
-      updateSyncBadge('err', '☁ 同步异常');
+      updateSyncBadge('err', '同步异常');
       if (!silent) showToast(err.message);
     } finally {
       isSyncing = false;
@@ -717,7 +758,7 @@
     const todayWorks = (appState.data.works || []).filter(w => doesWorkMatchDate(w, todayStr));
     const items = [
       ...activeList.map(c => ({ kind: 'course', start: c.start, end: c.end, title: (c.isMoved ? '[调]' : '') + c.title })),
-      ...todayWorks.map(w => ({ kind: 'work', start: w.start, end: w.end, title: (isWorkDoneOnDate(w, todayStr) ? '☑ ' : '☐ ') + w.title })),
+      ...todayWorks.map(w => ({ kind: 'work', start: w.start, end: w.end, title: (isWorkDoneOnDate(w, todayStr) ? '' : '☐ ') + w.title })),
     ].sort((a, b) => toMin(a.start) - toMin(b.start));
     window.SyncBridge.notifyWidgetSummary(JSON.stringify({ date: todayStr, items }));
   }
@@ -783,16 +824,16 @@
     const autoBtn = document.querySelector('[data-theme-mode="auto"]');
     if (autoBtn) {
       autoBtn.textContent = themeMode === 'auto'
-        ? `🌗 自动(${resolvedTheme === 'dark' ? '夜' : '日'})`
-        : '🌗 自动识别';
+        ? `自动(${resolvedTheme === 'dark' ? '夜' : '日'})`
+        : '自动识别';
     }
 
     const homeroomOn = !!ui.homeroomMode;
     document.body.classList.toggle('homeroom-active', homeroomOn);
 
-    document.getElementById('homeroom-label-text').textContent = '🏫 班级课表';
+    document.getElementById('homeroom-label-text').textContent = '班级课表';
     const bannerTxtEl = document.getElementById('homeroom-banner-text');
-    if (bannerTxtEl) bannerTxtEl.textContent = '🏫 班级课表（★ 为我任教课程）：';
+    if (bannerTxtEl) bannerTxtEl.textContent = '班级课表（★ 为我任教课程）：';
     renderHomeroomClassTabs();
 
     document.getElementById('chk-homeroom').checked = homeroomOn;
@@ -881,6 +922,10 @@
     setChk('sw-show-done-work', ui.showDoneWork !== false);
     setChk('sw-done-bottom', ui.doneToBottom !== false);
     setChk('sw-auto-rollover', !!ui.autoRollover);
+    setChk('sw-repeat-nag', ui.repeatNagEnabled !== false);
+    setVal('set-webhook-type', ui.webhookType || 'bark');
+    setVal('set-webhook-url', ui.webhookUrl || '');
+    setVal('set-privacy-pin', ui.privacyPin || '');
     setVal('sel-done-sound', ui.doneSound || 'ding');
     setVal('sel-rem-sound', ui.remSound || 'chime');
 
@@ -897,9 +942,9 @@
     const btnEvening = document.getElementById('btn-toggle-evening');
     const btnWeekend = document.getElementById('btn-toggle-weekend');
     btnEvening.classList.toggle('active', !!ui.showEvening);
-    btnEvening.textContent = ui.showEvening ? '🌃 晚自习：开' : '🌃 展示晚自习';
+    btnEvening.textContent = ui.showEvening ? '晚自习：开' : '展示晚自习';
     btnWeekend.classList.toggle('active', !!ui.showWeekend);
-    btnWeekend.textContent = ui.showWeekend ? '📅 周末：开' : '📅 展示周末';
+    btnWeekend.textContent = ui.showWeekend ? '周末：开' : '展示周末';
 
     document.querySelectorAll('[data-view]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === currentView);
@@ -983,18 +1028,18 @@
     const top = list[0];
     if (!top) {
       pill.classList.remove('urgent-cd');
-      pill.textContent = '🎯 +倒数日';
+      pill.textContent = '+倒数日';
       return;
     }
     if (top.daysLeft === 0) {
       pill.classList.add('urgent-cd');
-      pill.textContent = `🎯 今天：${top.title}`;
+      pill.textContent = `今天：${top.title}`;
     } else if (top.daysLeft > 0) {
       pill.classList.toggle('urgent-cd', top.daysLeft <= 7);
-      pill.textContent = `🎯 距 ${top.title} ${top.daysLeft}天`;
+      pill.textContent = `距 ${top.title} ${top.daysLeft}天`;
     } else {
       pill.classList.remove('urgent-cd');
-      pill.textContent = `🎯 ${top.title} 已过${-top.daysLeft}天`;
+      pill.textContent = `${top.title} 已过${-top.daysLeft}天`;
     }
   }
 
@@ -1014,12 +1059,12 @@
     const cur = items.find(it => nowMin >= it.s && nowMin < it.e);
     if (cur) {
       pill.classList.add('ongoing');
-      pill.textContent = `🟢 进行中：${cur.label} · 剩${fmtCountdownMin(cur.e - nowMin)}`;
+      pill.textContent = `进行中：${cur.label} · 剩${fmtCountdownMin(cur.e - nowMin)}`;
       return;
     }
     const next = items.find(it => it.s > nowMin);
     pill.classList.remove('ongoing');
-    pill.textContent = next ? `🔔 距 ${next.label} 还有${fmtCountdownMin(next.s - nowMin)}` : '✅ 今日后续无日程';
+    pill.textContent = next ? `距 ${next.label} 还有${fmtCountdownMin(next.s - nowMin)}` : '今日后续无日程';
   }
 
   function render() {
@@ -1041,6 +1086,10 @@
     const vp = document.getElementById('main-viewport');
     if (currentView === 'month') renderMonthView(vp);
     else renderTimelineView(vp);
+    if (window.TLCv2) {
+      window.TLCv2.renderMiniWidget();
+      requestAnimationFrame(() => window.TLCv2.syncSegments());
+    }
     if (typeof checkReminders === 'function') checkReminders();
   }
 
@@ -1077,7 +1126,7 @@
         }).join('') + `</div>`;
     }
 
-    const headerCells = `<div class="timeline-header-cell" id="time-axis-hdr" title="双击智能批量排作息时间" style="color:var(--text-muted);">时间 ⚡</div>` +
+    const headerCells = `<div class="timeline-header-cell" id="time-axis-hdr" title="双击智能批量排作息时间" style="color:var(--text-muted);">${window.SFIcons ? window.SFIcons.svg('clock', 12) : ''}<span>作息</span></div>` +
       dates.map(d => {
         const ds = fmtDate(d), isTd = ds === todayStr;
         const meta = getCnCalendarMeta(d);
@@ -1088,8 +1137,9 @@
         const termTag = meta.solarTerm ? `<span class="hdr-term-tag">${escapeHtml(meta.solarTerm)}</span>` : '';
         const festTag = (!meta.solarTerm && meta.festPart) ? `<span class="hdr-fest-tag">${escapeHtml(meta.festPart)}</span>` : '';
         const lunarTag = (!termTag && !festTag && meta.lunarPart) ? `<span class="hdr-lunar-sub">${escapeHtml(meta.lunarPart)}</span>` : '';
+        const dayNumHtml = isTd ? `<span class="today-num-badge">${d.getDate()}</span>` : `<span>${d.getMonth() + 1}/${d.getDate()}</span>`;
         const tip = `点击设置法定节假日或周末补课（双击切日/周视图）${meta.yiji ? '\n' + meta.yiji : ''}`;
-        return `<div class="timeline-header-cell ${isTd ? 'today' : ''}" data-header-date="${ds}" title="${escapeAttr(tip)}" style="cursor:pointer;">${WEEKDAYS_CN[d.getDay()]} ${d.getMonth() + 1}/${d.getDate()}${isTd ? ' · 今天' : ''}${lunarTag}${termTag}${festTag}${badge}</div>`;
+        return `<div class="timeline-header-cell ${isTd ? 'today' : ''}" data-header-date="${ds}" title="${escapeAttr(tip)}" style="cursor:pointer;"><span>${WEEKDAYS_CN[d.getDay()]}</span>${dayNumHtml}${lunarTag}${termTag}${festTag}${badge}</div>`;
       }).join('');
 
     // 左侧时间刻度 + 节次轻标签 + 苹果日历红色胶囊当前时间
@@ -1151,7 +1201,7 @@
       const dayOv = appState.data.dayOverrides && appState.data.dayOverrides[ds];
       let colInner = linesHtml;
       if (dayOv && dayOv.type === 'holiday') {
-        colInner += `<div class="holiday-watermark">🏖 ${escapeHtml(dayOv.label || '法定节假日')}<br/><span style="font-weight:500;font-size:10.5px;">已免课休整（点表头可改）</span></div>`;
+        colInner += `<div class="holiday-watermark">${escapeHtml(dayOv.label || '法定节假日')}<br/><span style="font-weight:500;font-size:10.5px;">已免课休整（点表头可改）</span></div>`;
       }
 
       // 苹果日历式实时推进红线 + 已流逝时间柔光遮罩
@@ -1235,7 +1285,7 @@
       }
 
       if (showWork) {
-        dayWorks.forEach((w, wIdx) => {
+        dayWorks.filter(w => !w.allDay).forEach((w, wIdx) => {
           const s = toMin(w.start), e = toMin(w.end);
           if (e <= range.start || s >= range.end) return;
           const isOverlap = showCourse && activeList.some(c => Math.max(s, toMin(c.start)) < Math.min(e, toMin(c.end)));
@@ -1250,13 +1300,16 @@
           if (w.urgent) cls.push('urgent');
           if (isOverlap) cls.push('overlap');
           if (isDone) cls.push('done');
+          const subTotal = Array.isArray(w.subtasks) ? w.subtasks.length : 0;
+          const subDone = subTotal ? w.subtasks.filter(st => st.done).length : 0;
+          const checkSvg = isDone && window.SFIcons ? window.SFIcons.svg('check', 9) : '';
           colInner += `
-            <div class="${cls.join(' ')}" style="top:${top}px;height:${height}px;opacity:${opWork}" data-work-id="${w.id}">
+            <div class="${cls.join(' ')}" style="top:${top}px;height:${height}px;opacity:${opWork}" data-work-id="${w.id}" data-work-date-ctx="${ds}">
               <div class="work-header">
-                <span class="work-check" data-toggle-done="${w.id}" data-work-date="${ds}">${isDone ? '☑' : '☐'}</span>
-                <span class="work-title-text">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repBadge}${isOverlap ? '⚡ ' : ''}${prefix}${escapeHtml(w.title)}</span>
+                <span class="work-check ${isDone ? 'is-done' : ''}" data-toggle-done="${w.id}" data-work-date="${ds}">${checkSvg}</span>
+                <span class="work-title-text">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repBadge}${prefix}${escapeHtml(w.title)}</span>
               </div>
-              ${height >= 26 ? `<div class="work-time">${w.start}-${w.end}${w.note ? ' · ' + escapeHtml(w.note) : ''}</div>` : ''}
+              ${height >= 26 ? `<div class="work-time">${w.start}-${w.end}${subTotal ? ` · ${subDone}/${subTotal}` : ''}${w.note ? ' · ' + escapeHtml(w.note) : ''}</div>` : ''}
               <div class="work-resize-handle" data-resize-work="${w.id}" title="上下拖拉调整时长"></div>
             </div>`;
         });
@@ -1265,9 +1318,25 @@
       return `<div class="day-col ${isTd ? 'today-col' : ''} ${meta.isRestDay ? 'rest-col' : ''}" data-col-date="${ds}" style="height:${canvasHeight}px">${colInner}</div>`;
     }).join('');
 
+    const hasAnyAllDay = showWork && dates.some(d => getVisibleWorksForDate(fmtDate(d)).some(w => !!w.allDay));
+    const alldayStripHtml = hasAnyAllDay
+      ? `<div class="allday-strip" style="grid-template-columns:${colTemplate}">
+          <div class="allday-axis">全天</div>
+          ${dates.map(d => {
+            const ds = fmtDate(d);
+            const adList = getVisibleWorksForDate(ds).filter(w => !!w.allDay);
+            return `<div class="allday-cell">${adList.map(w => {
+              const isDone = isWorkDoneOnDate(w, ds);
+              return `<div class="month-pill work allday ${w.urgent ? 'urgent' : ''} ${isDone ? 'done' : ''}" data-allday-wid="${w.id}" title="${escapeAttr(w.title)}">${escapeHtml(w.title)}</div>`;
+            }).join('')}</div>`;
+          }).join('')}
+        </div>`
+      : '';
+
     container.innerHTML = `
       ${quickDayStrip}
       <div class="timeline-header" style="grid-template-columns:${colTemplate}">${headerCells}</div>
+      ${alldayStripHtml}
       <div class="timeline-scroll" id="timeline-scroll">
         <div class="timeline-grid" style="grid-template-columns:${colTemplate};height:${canvasHeight}px">
           <div class="time-axis-col" id="time-axis-col" title="双击可智能批量修改全天作息时间" style="height:${canvasHeight}px">${ticksHtml}</div>
@@ -1275,6 +1344,52 @@
         </div>
       </div>
     `;
+
+    container.querySelectorAll('[data-allday-wid]').forEach(el => {
+      el.addEventListener('click', (e) => { e.stopPropagation(); openWorkModal(el.dataset.alldayWid); });
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (window.TLCv2) window.TLCv2.showWorkCtxMenu(e.clientX, e.clientY, el.dataset.alldayWid);
+      });
+    });
+    container.querySelectorAll('.work-block[data-work-id]').forEach(el => {
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (window.TLCv2) window.TLCv2.showWorkCtxMenu(e.clientX, e.clientY, el.dataset.workId, el.dataset.workDateCtx);
+      });
+    });
+    container.querySelectorAll('.day-col[data-col-date]').forEach(col => {
+      col.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('.course-block, .work-block')) return;
+        e.preventDefault();
+        const rect = col.getBoundingClientRect();
+        const yOff = Math.max(0, e.clientY - rect.top);
+        const snapped = Math.floor((range.start + yOff / PX_PER_MIN) / 30) * 30;
+        if (window.TLCv2) window.TLCv2.showCellCtxMenu(e.clientX, e.clientY, col.dataset.colDate, fromMin(snapped));
+      });
+      col.addEventListener('dragover', (e) => {
+        if (!e.dataTransfer.types.includes('text/tlc-work')) return;
+        e.preventDefault();
+      });
+      col.addEventListener('drop', async (e) => {
+        const wid = e.dataTransfer.getData('text/tlc-work');
+        if (!wid) return;
+        e.preventDefault();
+        const w = (appState.data.works || []).find(x => x.id === wid);
+        if (!w) return;
+        const rect = col.getBoundingClientRect();
+        const yOff = Math.max(0, e.clientY - rect.top);
+        const snapped = Math.floor((range.start + yOff / PX_PER_MIN) / 30) * 30;
+        const dur = Math.max(30, toMin(w.end) - toMin(w.start));
+        const prev = { date: w.date, start: w.start, end: w.end };
+        w.date = col.dataset.colDate;
+        if (!w.allDay) { w.start = fromMin(snapped); w.end = fromMin(snapped + dur); }
+        w.updatedAt = Date.now();
+        if (window.TLCv2) window.TLCv2.recordOp(`排程「${w.title}」至 ${w.date}`, () => { Object.assign(w, prev); w.updatedAt = Date.now(); });
+        render(); await persistAndScheduleSync();
+        showToast(`已排程至 ${w.date} ${w.allDay ? '全天' : w.start}`, true);
+      });
+    });
 
     bindTimelineInteractions(range);
   }
@@ -1303,14 +1418,15 @@
 
     const showMonthCourse = homeroomOn ? true : !!ui.monthShowCourse;
     const tipText = homeroomOn
-      ? '🏫 班级课表月览（滚轮切换上下月 · 单击日期进周视图 · 双击留在本页加待办）'
+      ? '班级课表月览（滚轮切换上下月 · 单击日期进周视图 · 双击留在本页加待办）'
       : (!showMonthCourse
-          ? '✨ 已默认隐藏日常固定课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）'
-          : '📚 当前已显示月度日常课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）');
+          ? '已默认隐藏日常固定课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）'
+          : '当前已显示月度日常课表（鼠标滚轮切换上下月 · 单击日期进周详细视图 · 双击日期留在本页添加待办）');
     const toolbarBtn = homeroomOn
       ? ''
-      : `<button type="button" class="toggle-chip ${showMonthCourse ? 'active' : ''}" id="btn-month-course" title="${showMonthCourse ? '点击切回默认“不显示课表”，隐藏每天重复的固定课' : '默认不显示日常重复课表；点击可临时展开课表'}">${showMonthCourse ? '📚 显示课表：开' : '🙈 不显示课表'}</button>`;
+      : `<button type="button" class="toggle-chip ${showMonthCourse ? 'active' : ''}" id="btn-month-course" title="${showMonthCourse ? '点击切回默认“不显示课表”，隐藏每天重复的固定课' : '默认不显示日常重复课表；点击可临时展开课表'}">${showMonthCourse ? '显示课表：开' : '不显示课表'}</button>`;
 
+    const monthWorkDone = w => isWorkDoneOnDate(w, w.date);
     const cells = [];
     for (let w = 0; w < 6; w++) {
       for (let dIdx = 0; dIdx < colCount; dIdx++) {
@@ -1323,7 +1439,7 @@
           : activeList.filter(c => toMin(c.start) < 18 * 60);
         const works = homeroomOn
           ? []
-          : getVisibleWorksForDate(ds).filter(wk => showEvening || toMin(wk.start) < 18 * 60);
+          : getVisibleWorksForDate(ds).filter(wk => wk.allDay || showEvening || toMin(wk.start) < 18 * 60);
 
         // 左侧微型纵向按时间比例时间轴
         let miniBars = '';
@@ -1338,7 +1454,7 @@
           });
         }
         if (!homeroomOn && ui.showWork !== false) {
-          works.forEach(wk => {
+          works.filter(wk => !wk.allDay).forEach(wk => {
             const s = Math.max(range.start, toMin(wk.start));
             const e = Math.min(range.end, toMin(wk.end));
             if (e <= s) return;
@@ -1358,8 +1474,11 @@
           const maxWorkPills = showMonthCourse ? 2 : 3;
           works.slice(0, maxWorkPills).forEach((wk, idx) => {
             const isRolled = (wk.repeat || 'none') === 'none' && wk.date !== ds;
-            const repIcon = (wk.repeat && wk.repeat !== 'none') ? '↻' : '';
-            pills.push(`<div class="month-pill work ${wk.urgent ? 'urgent' : ''}" data-mwork-id="${wk.id}" title="点击直接编辑或删除该待办">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${repIcon}${formatWorkPrefix(idx)}${wk.start} ${escapeHtml(wk.title)}</div>`);
+            const isDone = isWorkDoneOnDate(wk, ds);
+            const adCls = wk.allDay ? ' allday' : '';
+            const doneCls = isDone ? ' done' : '';
+            const timePrefix = wk.allDay ? '' : `${wk.start} `;
+            pills.push(`<div class="month-pill work${adCls}${wk.urgent ? ' urgent' : ''}${doneCls}" data-mwork-id="${wk.id}" data-mwork-date="${ds}" title="点击编辑或删除">${isRolled ? '<span class="work-rollover-tag">顺延</span>' : ''}${formatWorkPrefix(idx)}${timePrefix}${escapeHtml(wk.title)}</div>`);
           });
           if (!showMonthCourse && works.length > maxWorkPills) {
             pills.push(`<div class="month-pill" style="color:var(--text-muted);">+${works.length - maxWorkPills} 项待办</div>`);
@@ -1385,20 +1504,22 @@
         const showTrack = showMonthCourse || works.length > 0 || isTd;
         const rightStat = showMonthCourse
           ? `${isTd ? '今天' : `${visibleCourses.length}课${works.length ? '·' + works.length + '活' : ''}`}`
-          : (isTd ? `今天${works.length ? ' · ' + works.length + '待办' : ''}` : (works.length ? `<span style="color:var(--apple-orange);font-weight:600;">${works.length}待办</span>` : ''));
+          : (works.length ? `<span style="color:var(--apple-orange);font-weight:600;">${works.length}待办</span>` : '');
+        const dayNumEl = isTd ? `<span class="today-num-badge">${d.getDate()}</span>` : `<span>${d.getDate()}</span>`;
         cells.push(`
           <div class="month-cell ${d.getMonth() !== m ? 'other-month' : ''} ${isTd ? 'today' : ''} ${meta.isRestDay ? 'rest-day-cell' : ''}" data-month-date="${ds}" title="${escapeAttr(meta.yiji || '')}">
             <div class="month-cell-top">
-              <span>${d.getDate()}日${mBadge} ${subTag}</span>
+              <span style="display:inline-flex;align-items:center;gap:4px;">${dayNumEl}${mBadge} ${subTag}</span>
               <span style="font-size:10px;color:${isTd ? 'var(--today-accent)' : 'var(--text-muted)'};">${rightStat}</span>
             </div>
             <div class="month-cell-body">
-              ${showTrack ? `<div class="mini-axis-track" title="当日时间轴缩略（蓝=上课，橙=干活，红=撞课）">${miniBars}</div>` : ''}
+              ${showTrack ? `<div class="mini-axis-track" title="当日时间轴缩略">${miniBars}</div>` : ''}
               <div class="month-entry-list">${pills.join('')}</div>
             </div>
           </div>`);
       }
     }
+    void monthWorkDone;
 
     const animCls = lastMonthWheelDir > 0 ? ' wheel-anim-next' : (lastMonthWheelDir < 0 ? ' wheel-anim-prev' : '');
     lastMonthWheelDir = 0;
@@ -1414,7 +1535,7 @@
       ui.monthShowCourse = !ui.monthShowCourse;
       render();
       await persistAndScheduleSync(false);
-      showToast(ui.monthShowCourse ? '📚 月视图：已临时展开日常课表' : '🙈 月视图：已隐藏日常课表，仅聚焦待办与节假日');
+      showToast(ui.monthShowCourse ? '月视图：已临时展开日常课表' : '月视图：已隐藏日常课表，仅聚焦待办与节假日');
     });
     container.querySelectorAll('[data-mwork-id]').forEach(pill => {
       pill.addEventListener('click', (e) => {
@@ -1422,9 +1543,38 @@
         if (monthCellClickTimer) { clearTimeout(monthCellClickTimer); monthCellClickTimer = null; }
         openWorkModal(pill.dataset.mworkId);
       });
+      pill.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (window.TLCv2) window.TLCv2.showWorkCtxMenu(e.clientX, e.clientY, pill.dataset.mworkId, pill.dataset.mworkDate);
+      });
       pill.addEventListener('dblclick', (e) => e.stopPropagation());
     });
     container.querySelectorAll('[data-month-date]').forEach(el => {
+      el.addEventListener('contextmenu', (e) => {
+        if (e.target.closest('[data-mwork-id]')) return;
+        e.preventDefault();
+        if (window.TLCv2) window.TLCv2.showCellCtxMenu(e.clientX, e.clientY, el.dataset.monthDate, '09:00');
+      });
+      el.addEventListener('dragover', (e) => {
+        if (!e.dataTransfer.types.includes('text/tlc-work')) return;
+        e.preventDefault();
+        el.classList.add('drag-over');
+      });
+      el.addEventListener('dragleave', () => el.classList.remove('drag-over'));
+      el.addEventListener('drop', async (e) => {
+        el.classList.remove('drag-over');
+        const wid = e.dataTransfer.getData('text/tlc-work');
+        if (!wid) return;
+        e.preventDefault();
+        const w = (appState.data.works || []).find(x => x.id === wid);
+        if (!w) return;
+        const prev = w.date;
+        w.date = el.dataset.monthDate;
+        w.updatedAt = Date.now();
+        if (window.TLCv2) window.TLCv2.recordOp(`排程「${w.title}」至 ${w.date}`, () => { w.date = prev; w.updatedAt = Date.now(); });
+        render(); await persistAndScheduleSync();
+        showToast(`已移至 ${w.date}`, true);
+      });
       el.addEventListener('click', (e) => {
         if (e.target.closest('[data-mwork-id]')) return;
         const ds = el.dataset.monthDate;
@@ -1611,7 +1761,7 @@
 
       targetDate = hoveredCol.dataset.colDate;
 
-      // 课表与待办均启用「🧲 节次磁吸」（按住 Alt 键可临时解除磁吸自由拖放）
+      // 课表与待办均启用「节次磁吸」（按住 Alt 键可临时解除磁吸自由拖放）
       const useMagnet = (appState.config.ui.magnetSnap !== false) && !ev.altKey;
       let snappedPeriod = useMagnet ? snapToNearestPeriod(rawCenter, range) : null;
 
@@ -1621,13 +1771,13 @@
         eMin = toMin(snappedPeriod.end);
         targetStartStr = snappedPeriod.start;
         targetEndStr = snappedPeriod.end;
-        label = `${kind === 'course' ? '🧲 磁吸' : '📌 磁吸'} ${snappedPeriod.label} · ${targetStartStr}-${targetEndStr}`;
+        label = `${kind === 'course' ? '磁吸' : '磁吸'} ${snappedPeriod.label} · ${targetStartStr}-${targetEndStr}`;
       } else {
         sMin = Math.max(range.start, Math.min(range.end - durMin, Math.round(rawStart / 5) * 5));
         eMin = sMin + durMin;
         targetStartStr = fromMin(sMin);
         targetEndStr = fromMin(eMin);
-        label = `${kind === 'course' ? '🔄 调课至' : '📌 移至'} ${targetDate.slice(5)} ${targetStartStr}-${targetEndStr}`;
+        label = `${kind === 'course' ? '调课至' : '移至'} ${targetDate.slice(5)} ${targetStartStr}-${targetEndStr}`;
       }
 
       if (previewEl && previewEl.parentElement !== hoveredCol) clearVisuals();
@@ -1734,7 +1884,7 @@
             wB.updatedAt = now;
             render();
             await persistAndScheduleSync();
-            showToast(`⇄ 待办已对调：「${wA.title}」↔「${wB.title}」`);
+            showToast(`⇄ 待办已对调：「${wA.title}」「${wB.title}」`);
           }
         }
         return;
@@ -1758,7 +1908,7 @@
           render();
           await persistAndScheduleSync();
           const cf = findConflictingCourses(targetDate, targetStartStr, targetEndStr);
-          showToast(cf.length ? `已移动（⚡ 与 ${cf[0].title} 重叠）` : `已移至 ${targetDate.slice(5)} ${targetStartStr}-${targetEndStr}`);
+          showToast(cf.length ? `已移动（与 ${cf[0].title} 重叠）` : `已移至 ${targetDate.slice(5)} ${targetStartStr}-${targetEndStr}`);
         }
       }
     }
@@ -1862,7 +2012,7 @@
       const myB = findMatchingMyCourse(cls.className, wdB, payload.b.curStart, payload.b.title);
       payload.myA = myA;
       payload.myB = (myB && myB !== myA) ? myB : null;
-      desc = `将在「<strong>${escapeHtml(cls.className)}</strong>」中对调：<br/>• <strong>${escapeHtml(payload.a.title)}</strong>（${payload.a.curDate.slice(5)} ${payload.a.curStart}-${payload.a.curEnd}）↔ <strong>${escapeHtml(payload.b.title)}</strong>（${payload.b.curDate.slice(5)} ${payload.b.curStart}-${payload.b.curEnd}）`;
+      desc = `将在「<strong>${escapeHtml(cls.className)}</strong>」中对调：<br/>• <strong>${escapeHtml(payload.a.title)}</strong>（${payload.a.curDate.slice(5)} ${payload.a.curStart}-${payload.a.curEnd}）<strong>${escapeHtml(payload.b.title)}</strong>（${payload.b.curDate.slice(5)} ${payload.b.curStart}-${payload.b.curEnd}）`;
       if (payload.myA) syncNotes.push(`「${escapeHtml(payload.myA.title)}」`);
       if (payload.myB) syncNotes.push(`「${escapeHtml(payload.myB.title)}」`);
     } else if (mode === 'move') {
@@ -1876,7 +2026,7 @@
       if (payload.myA) syncNotes.push(`「${escapeHtml(payload.myA.title)}」`);
     }
     if (syncNotes.length) {
-      desc += `<div style="margin-top:5px;color:var(--apple-blue);font-weight:600;">🔗 已检测到你任教的个人课表课程：${syncNotes.join('、')}，确认后将自动同步调整！</div>`;
+      desc += `<div style="margin-top:5px;color:var(--apple-blue);font-weight:600;">已检测到你任教的个人课表课程：${syncNotes.join('、')}，确认后将自动同步调整！</div>`;
     }
     document.getElementById('cscope-desc').innerHTML = desc;
     openModal('modal-class-scope');
@@ -1920,7 +2070,7 @@
       render();
       if (!document.getElementById('modal-timetable').classList.contains('hidden')) renderTimetableManager();
       await persistAndScheduleSync();
-      showToast(`📅 已设为仅本周调整${(p.myA || p.myB) ? '（已同步个人本周调课）' : ''}`);
+      showToast(`已设为仅本周调整${(p.myA || p.myB) ? '（已同步个人本周调课）' : ''}`);
       return;
     }
 
@@ -1984,7 +2134,7 @@
     render();
     if (!document.getElementById('modal-timetable').classList.contains('hidden')) renderTimetableManager();
     await persistAndScheduleSync();
-    showToast(`📆 本学期课表已永久更新${syncedCount ? `，并已自动同步「我的授课课表」${syncedCount} 门课程` : ''}`);
+    showToast(`本学期课表已永久更新${syncedCount ? `，并已自动同步「我的授课课表」${syncedCount} 门课程` : ''}`);
   }
 
   async function applySingleCourseMove(params) {
@@ -2025,7 +2175,7 @@
     upsertCourseMoveOverride(list, a, b.curDate, b.curStart, b.curEnd, now);
     upsertCourseMoveOverride(list, b, a.curDate, a.curStart, a.curEnd, now);
     render(); await persistAndScheduleSync();
-    showToast(`⇄ 课表已对调：「${a.title}」↔「${b.title}」`);
+    showToast(`⇄ 课表已对调：「${a.title}」「${b.title}」`);
   }
 
   let rsColorCtx = { color: 'sky', customBg: '' };
@@ -2051,8 +2201,8 @@
     };
     syncRsColorSelection();
     document.getElementById('rs-modal-title').textContent = isClass
-      ? `🔄 ${activeCls?.className || '班级'}课表设置 / 调课`
-      : '🔄 个人课表设置 / 单次调课';
+      ? `${activeCls?.className || '班级'}课表设置 / 调课`
+      : '个人课表设置 / 单次调课';
     document.getElementById('rs-origin-info').innerHTML =
       `原定上课：<strong>${ctx.origDate}（${WEEKDAYS_CN[parseDate(ctx.origDate).getDay()]}）${ctx.origStart}-${ctx.origEnd}</strong>` +
       (ctx.overrideId ? ' · <span style="color:var(--apple-orange);">当前已有单次调课/停课记录</span>' : '');
@@ -2074,18 +2224,29 @@
     const wkBox = document.querySelector('#modal-work .modal');
     if (wkBox) { wkBox.style.transform = ''; wkBox.dataset.dragOx = '0'; wkBox.dataset.dragOy = '0'; }
     const w = workId ? appState.data.works.find(x => x.id === workId) : null;
-    document.getElementById('wk-modal-title').textContent = w ? '✏️ 编辑待办事项' : '📌 添加待办事项';
+    document.getElementById('wk-modal-title').textContent = w ? '编辑待办事项' : '添加待办事项';
     const aiRawEl = document.getElementById('wk-ai-raw');
     if (aiRawEl) aiRawEl.value = '';
     document.getElementById('wk-title').value = w ? w.title : '';
     document.getElementById('wk-date').value = w ? w.date : (defaults?.date || fmtDate(anchorDate));
     document.getElementById('wk-start').value = w ? w.start : (defaults?.start || '09:00');
     document.getElementById('wk-end').value = w ? w.end : (defaults?.end || '09:50');
+    const catEl = document.getElementById('wk-category');
+    if (catEl) catEl.value = (w && w.category) ? w.category : '教学';
+    const allDayEl = document.getElementById('wk-allday');
+    if (allDayEl) allDayEl.checked = !!(w && w.allDay);
+    const timeRow = document.getElementById('wk-time-row');
+    if (timeRow) timeRow.style.display = (allDayEl && allDayEl.checked) ? 'none' : 'grid';
     document.getElementById('wk-urgent').checked = w ? !!w.urgent : false;
+    const nagEl = document.getElementById('wk-repeat-nag');
+    if (nagEl) nagEl.checked = !!(w && w.repeatNag);
     document.getElementById('wk-done').checked = w ? isWorkDoneOnDate(w, w.date) : false;
     const repEl = document.getElementById('wk-repeat');
     if (repEl) repEl.value = (w && w.repeat) ? w.repeat : 'none';
+    const untilEl = document.getElementById('wk-repeat-until');
+    if (untilEl) untilEl.value = (w && w.repeatUntil) ? w.repeatUntil : '';
     document.getElementById('wk-note').value = w ? (w.note || '') : '';
+    if (window.TLCv2) window.TLCv2.setWorkExtras(w?.subtasks || [], w?.attachments || []);
     document.getElementById('btn-wk-delete').classList.toggle('hidden', !w);
     updateWorkConflictPreview();
     openModal('modal-work');
@@ -2098,7 +2259,7 @@
     if (!d || !s || !e || toMin(e) <= toMin(s)) { box.classList.add('hidden'); return; }
     const cf = findConflictingCourses(d, s, e);
     if (cf.length) {
-      box.textContent = `⚡ 撞课提醒：该时段与底层课表重叠（${cf.map(c => `${c.start}-${c.end} ${c.title}`).join('、')}）。`;
+      box.textContent = `撞课提醒：该时段与底层课表重叠（${cf.map(c => `${c.start}-${c.end} ${c.title}`).join('、')}）。`;
       box.classList.remove('hidden');
     } else box.classList.add('hidden');
   }
@@ -2191,7 +2352,7 @@
     const tbody = document.getElementById('tt-course-tbody');
 
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">暂无课程，可在上方快速添加或点击「✨ 智能导入」</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">暂无课程，可在上方快速添加或点击「智能导入」</td></tr>';
       return;
     }
     tbody.innerHTML = list.map(c => {
@@ -2300,6 +2461,7 @@
     document.getElementById('dav-pass').value = cfg.password || '';
     document.getElementById('dav-auto').checked = cfg.autoSync !== false;
     document.getElementById('dav-test-result').classList.add('hidden');
+    if (window.TLCv2) window.TLCv2.refreshSyncExtras();
     openModal('modal-sync');
   }
 
@@ -2331,9 +2493,9 @@
       if (lanSw) lanSw.checked = ui.lanEnabled !== false;
       const lan = await window.SyncBridge.getLanInfo();
       document.getElementById('lan-url-box').innerHTML = ui.lanEnabled === false
-        ? '📡 局域网同步服务已关闭（开启上方开关后即可用手机扫码/浏览器访问）'
+        ? '局域网同步服务已关闭（开启上方开关后即可用手机扫码/浏览器访问）'
         : ((lan.urls && lan.urls.length)
-            ? `📱 <strong>手机同 Wi-Fi 访问地址</strong>：<code>${lan.urls.join(' / ')}</code>`
+            ? `<strong>手机同 Wi-Fi 访问地址</strong>：<code>${lan.urls.join(' / ')}</code>`
             : '未检测到局域网 IP。');
     }
     applyUiControlsFromState();
@@ -2413,14 +2575,14 @@
     works.forEach(w => {
       const hay = `${w.title} ${w.note || ''} ${w.date}`.toLowerCase();
       if (!kw || hay.includes(kw)) {
-        items.push({ kind: '📌 干活', title: w.title, sub: `${w.date} ${w.start}-${w.end}${w.done ? ' (已完成)' : ''}`, date: w.date });
+        items.push({ kind: '干活', title: w.title, sub: `${w.date} ${w.start}-${w.end}${w.done ? ' (已完成)' : ''}`, date: w.date });
       }
     });
     myCourses.forEach(c => {
       if (!kw || c.title.toLowerCase().includes(kw)) {
         const mon = getMondayOf(anchorDate);
         const dStr = fmtDate(addDays(mon, (c.weekday || 1) - 1));
-        items.push({ kind: '📚 课表', title: c.title, sub: `${WEEKDAYS_ISO[c.weekday]} ${c.start}-${c.end}`, date: dStr });
+        items.push({ kind: '课表', title: c.title, sub: `${WEEKDAYS_ISO[c.weekday]} ${c.start}-${c.end}`, date: dStr });
       }
     });
     allClassTts.forEach(ct => {
@@ -2428,7 +2590,7 @@
         if (kw && (`${ct.className} ${c.title}`).toLowerCase().includes(kw)) {
           const mon = getMondayOf(anchorDate);
           const dStr = fmtDate(addDays(mon, (c.weekday || 1) - 1));
-          items.push({ kind: `🏫 ${ct.className}`, title: c.title, sub: `${WEEKDAYS_ISO[c.weekday]} ${c.start}-${c.end}`, date: dStr });
+          items.push({ kind: `${ct.className}`, title: c.title, sub: `${WEEKDAYS_ISO[c.weekday]} ${c.start}-${c.end}`, date: dStr });
         }
       });
     });
@@ -2440,7 +2602,7 @@
     box.innerHTML = items.slice(0, 30).map(it => `
       <div class="mgr-row" data-srch-date="${it.date}" style="cursor:pointer;">
         <div><strong>${escapeHtml(it.kind)}</strong> · ${escapeHtml(it.title)}</div>
-        <span style="color:var(--text-muted);font-size:11.5px;">${escapeHtml(it.sub)} ↗</span>
+        <span style="color:var(--text-muted);font-size:11.5px;">${escapeHtml(it.sub)} </span>
       </div>`).join('');
     box.querySelectorAll('[data-srch-date]').forEach(row => {
       row.addEventListener('click', () => {
@@ -2471,7 +2633,7 @@
             : `<span style="color:var(--text-muted);">已过 ${-c.daysLeft} 天</span>`);
       return `<div class="mgr-row">
         <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-          <span>${c.pinned ? '📌' : '🎯'}</span>
+          <span>${c.pinned ? '' : ''}</span>
           <div style="min-width:0;flex:1;">
             <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(c.title)}</div>
             <div style="font-size:11px;color:var(--text-muted);">${c.targetDate} · ${badge}</div>
@@ -2541,9 +2703,9 @@
       return `
       <div class="mgr-row">
         <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
-          <button class="btn" style="padding:2px 7px;" data-mm-toggle="${w.id}" data-work-date="${checkDs}">${done ? '☑' : '☐'}</button>
+          <button class="btn" style="padding:2px 7px;" data-mm-toggle="${w.id}" data-work-date="${checkDs}">${done ? '' : '☐'}</button>
           <div style="min-width:0;flex:1;">
-            <div style="font-weight:600;${done ? 'text-decoration:line-through;opacity:0.6;' : ''}">${w.urgent ? '🔴 ' : ''}${formatWorkPrefix(idx)}${escapeHtml(w.title)}${repTag}</div>
+            <div style="font-weight:600;${done ? 'text-decoration:line-through;opacity:0.6;' : ''}">${w.urgent ? '' : ''}${formatWorkPrefix(idx)}${escapeHtml(w.title)}${repTag}</div>
             <div style="font-size:11px;color:var(--text-muted);">${w.date} ${w.start}-${w.end}${w.note ? ' · ' + escapeHtml(w.note) : ''}</div>
           </div>
         </div>
@@ -2684,12 +2846,12 @@
       if (activeList.length) {
         totalCourses += activeList.length;
         movedCount += activeList.filter(c => c.isMoved).length;
-        dailyCourseSummary.push(`  · ${WEEKDAYS_ISO[i + 1]}（${ds.slice(5)}）：${activeList.map(c => `${c.start} ${c.title}${c.isMoved ? '[调]' : ''}`).join('、')}`);
+        dailyCourseSummary.push(` · ${WEEKDAYS_ISO[i + 1]}（${ds.slice(5)}）：${activeList.map(c => `${c.start} ${c.title}${c.isMoved ? '[调]' : ''}`).join('、')}`);
       }
     }
     lines.push(`一、本周授课与课务情况（共 ${totalCourses} 节${movedCount ? `，含单次调课 ${movedCount} 节` : ''}）`);
     if (dailyCourseSummary.length) lines.push(...dailyCourseSummary);
-    else lines.push('  · 本周暂无个人排课记录');
+    else lines.push(' · 本周暂无个人排课记录');
 
     const weekInstances = [];
     for (let i = 0; i < 7; i++) {
@@ -2704,13 +2866,13 @@
 
     lines.push('');
     lines.push(`二、本周已完成事务（${doneWorks.length} 项）`);
-    if (doneWorks.length) doneWorks.forEach(({ w, ds }, idx) => lines.push(`  ${idx + 1}. [${ds.slice(5)} ${w.start}] ${w.title}${w.note ? '（' + w.note + '）' : ''}`));
-    else lines.push('  · 暂无已勾选完成项');
+    if (doneWorks.length) doneWorks.forEach(({ w, ds }, idx) => lines.push(` ${idx + 1}. [${ds.slice(5)} ${w.start}] ${w.title}${w.note ? '（' + w.note + '）' : ''}`));
+    else lines.push(' · 暂无已勾选完成项');
 
     lines.push('');
     lines.push(`三、本周待办与下周衔接（${todoWorks.length} 项）`);
-    if (todoWorks.length) todoWorks.forEach(({ w, ds }, idx) => lines.push(`  ${idx + 1}. [${ds.slice(5)} ${w.start}] ${w.title}${w.urgent ? ' [重要]' : ''}`));
-    else lines.push('  · 本周待办已全部清零');
+    if (todoWorks.length) todoWorks.forEach(({ w, ds }, idx) => lines.push(` ${idx + 1}. [${ds.slice(5)} ${w.start}] ${w.title}${w.urgent ? ' [重要]' : ''}`));
+    else lines.push(' · 本周待办已全部清零');
 
     return lines.join('\n');
   }
@@ -3011,7 +3173,7 @@
     const amLastEnd = list.length ? toMin(list[list.length - 1].end) : amStart;
     const noonGap = Math.max(0, pmStart - amLastEnd);
     document.getElementById('bell-noon-badge').textContent = pmCount > 0
-      ? `🍱 中午休息：${formatGapDuration(noonGap)}（${fromMin(amLastEnd)} → ${fromMin(pmStart)}）`
+      ? `中午休息：${formatGapDuration(noonGap)}（${fromMin(amLastEnd)} → ${fromMin(pmStart)}）`
       : '无下午课程';
 
     cursor = pmStart;
@@ -3045,11 +3207,11 @@
         const gap = toMin(next.start) - toMin(p.end);
         const curEndH = toMin(p.end) / 60;
         if (curEndH <= 12.5 && toMin(next.start) >= 12.5 * 60) {
-          gapLabel = `🍱 午休 ${formatGapDuration(gap)}`;
+          gapLabel = `午休 ${formatGapDuration(gap)}`;
         } else if (curEndH < 18 && toMin(next.start) >= 18 * 60) {
-          gapLabel = `🌆 晚读 ${formatGapDuration(gap)}`;
+          gapLabel = `晚读 ${formatGapDuration(gap)}`;
         } else if (gap >= 20) {
-          gapLabel = `🏃 大课间 ${formatGapDuration(gap)}`;
+          gapLabel = `大课间 ${formatGapDuration(gap)}`;
         } else {
           gapLabel = `课间 ${formatGapDuration(gap)}`;
         }
@@ -3096,8 +3258,8 @@
     const activeCls = getActiveClassTt();
     const className = activeCls?.className || '902班';
     document.getElementById('si-modal-title').textContent = target === 'class'
-      ? `✨ 智能导入「${className}」班级课表（三合一）`
-      : '✨ 智能导入个人授课课表（三合一）';
+      ? `智能导入「${className}」班级课表（三合一）`
+      : '智能导入个人授课课表（三合一）';
     document.getElementById('si-result-box').classList.add('hidden');
     openModal('modal-smart-import');
   }
@@ -3106,7 +3268,7 @@
     const resBox = document.getElementById('si-result-box');
     if (kind === 'image') {
       resBox.className = 'hint-box';
-      resBox.textContent = '📷 正在运行本地中文 OCR 识别课表并分析时间列，请稍候…';
+      resBox.textContent = '正在运行本地中文 OCR 识别课表并分析时间列，请稍候…';
       resBox.classList.remove('hidden');
     }
     const res = await window.SyncBridge.importSchedule({ target: activeImportTarget, kind });
@@ -3151,12 +3313,12 @@
       if (res.hasWeekend) appState.config.ui.showWeekend = true;
       const firstP = res.detectedPeriods[0];
       const lastP = res.detectedPeriods[res.detectedPeriods.length - 1];
-      timeAdjustTip = `<br/>⏱ 已自动识别 <strong>${res.detectedPeriods.length} 个节次</strong>（${firstP.start} ~ ${lastP.end}），并已同步调整最左侧时间轴与磁吸槽位！`;
+      timeAdjustTip = `<br/>已自动识别 <strong>${res.detectedPeriods.length} 个节次</strong>（${firstP.start} ~ ${lastP.end}），并已同步调整最左侧时间轴与磁吸槽位！`;
     }
 
     const formatName = { grid: '网格课表', list: '清单课表', 'image-ocr': '拍照/截图 OCR' }[res.format] || '课表文件';
     resBox.className = 'hint-box';
-    resBox.innerHTML = `✅ <strong>识别并分配成功！</strong>（来源：${formatName}，共编排 <strong>${res.courses.length} 节课</strong>到对应星期）${timeAdjustTip}`;
+    resBox.innerHTML = `<strong>识别并分配成功！</strong>（来源：${formatName}，共编排 <strong>${res.courses.length} 节课</strong>到对应星期）${timeAdjustTip}`;
     resBox.classList.remove('hidden');
 
     if (!document.getElementById('modal-timetable').classList.contains('hidden')) {
@@ -3184,6 +3346,41 @@
     document.getElementById('btn-prev').addEventListener('click', () => {
       anchorDate = currentView === 'day' ? addDays(anchorDate, -1) : currentView === 'week' ? addDays(anchorDate, -7) : new Date(anchorDate.getFullYear(), anchorDate.getMonth() - 1, 1);
       render();
+    });
+    document.getElementById('btn-today')?.addEventListener('click', () => {
+      anchorDate = new Date();
+      render();
+      showToast('已回到今天');
+    });
+    document.getElementById('btn-add-work-top')?.addEventListener('click', async () => {
+      if (appState.config.ui.homeroomMode) await setHomeroomMode(false);
+      openWorkModal(null, { date: fmtDate(anchorDate), start: '11:00', end: '12:00' });
+    });
+    document.getElementById('wk-allday')?.addEventListener('change', (e) => {
+      const row = document.getElementById('wk-time-row');
+      if (row) row.style.display = e.target.checked ? 'none' : 'grid';
+    });
+    document.querySelectorAll('[data-today-preset]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        appState.config.ui.todayAccent = btn.dataset.todayPreset;
+        render();
+        await persistAndScheduleSync(false);
+      });
+    });
+    document.getElementById('sw-repeat-nag')?.addEventListener('change', async (e) => {
+      appState.config.ui.repeatNagEnabled = !!e.target.checked;
+      await persistAndScheduleSync(false);
+    });
+    document.getElementById('set-privacy-pin')?.addEventListener('change', async (e) => {
+      const val = e.target.value.trim();
+      if (val && !/^\d{4}$/.test(val)) { showToast('请输入 4 位数字密码'); return; }
+      appState.config.ui.privacyPin = val;
+      await persistAndScheduleSync(false);
+      showToast(val ? '已更新 4 位隐私锁屏密码' : '已重置为默认密码 1234');
+    });
+    document.getElementById('btn-set-pin-lock')?.addEventListener('click', () => {
+      closeModal('modal-settings');
+      if (window.TLCv2) window.TLCv2.openPinOverlay();
     });
     document.getElementById('btn-next').addEventListener('click', () => {
       anchorDate = currentView === 'day' ? addDays(anchorDate, 1) : currentView === 'week' ? addDays(anchorDate, 7) : new Date(anchorDate.getFullYear(), anchorDate.getMonth() + 1, 1);
@@ -3303,7 +3500,7 @@
           await window.SyncBridge.setDesktopOptions({ autoLaunch });
         }
         await window.SyncBridge.saveState(appState);
-        showToast(autoLaunch ? '🚀 已开启 Windows 开机自动启动' : '已关闭开机自动启动');
+        showToast(autoLaunch ? '已开启 Windows 开机自动启动' : '已关闭开机自动启动');
       });
     }
     document.addEventListener('click', (e) => {
@@ -3323,11 +3520,11 @@
       isPrivacyMasked = !isPrivacyMasked;
       document.body.classList.toggle('privacy-masked', isPrivacyMasked);
       const pf = document.getElementById('menu-privacy-flag');
-      if (pf) pf.textContent = isPrivacyMasked ? '🔒' : '🔓';
-      showToast(isPrivacyMasked ? '🔒 已开启隐私保护：日历内容已模糊隐藏' : '🔓 已恢复显示日历内容');
+      if (pf) pf.textContent = isPrivacyMasked ? '已隐藏' : '未开启';
+      showToast(isPrivacyMasked ? '已开启隐私保护：日历内容已模糊隐藏' : '已恢复显示日历内容');
     }
 
-    // ⚙ 统一菜单动作绑定（课表与待办 / 查找与数据 / 系统）
+    // 统一菜单动作绑定（课表与待办 / 查找与数据 / 系统）
     document.querySelectorAll('[data-plugin-act]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const act = btn.dataset.pluginAct;
@@ -3346,6 +3543,7 @@
           renderMemoMgrList();
           openModal('modal-memo-mgr');
         } else if (act === 'weekly-report') {
+          if (window.TLCv2) window.TLCv2.renderReportVisuals();
           document.getElementById('wr-content').value = generateWeeklyReportText();
           openModal('modal-weekly-report');
         } else if (act === 'countdown-mgr') {
@@ -3356,6 +3554,18 @@
           openSettingsModal('theme');
         } else if (act === 'privacy-mask') {
           togglePrivacyMask();
+        } else if (act === 'export-ics') {
+          if (window.TLCv2) window.TLCv2.exportIcs();
+        } else if (act === 'import-ics') {
+          document.getElementById('ics-file-input')?.click();
+        } else if (act === 'history') {
+          if (window.TLCv2) { window.TLCv2.renderHistoryModal(); openModal('modal-history'); window.TLCv2.syncSegments(document.getElementById('modal-history')); }
+        } else if (act === 'mini-widget') {
+          if (window.TLCv2) window.TLCv2.toggleMiniWidget(true);
+        } else if (act === 'passthrough') {
+          await window.SyncBridge.setPassThrough(true);
+        } else if (act === 'pin-lock') {
+          if (window.TLCv2) window.TLCv2.openPinOverlay();
         } else if (act === 'export') {
           exportAllJsonBackup();
         } else if (act === 'print') {
@@ -3543,7 +3753,7 @@
       if (appState.config.ui.homeroomMode) await setHomeroomMode(false);
       anchorDate = parseDate(parsed.date);
       const pv = document.getElementById('ai-parse-preview');
-      pv.textContent = `✅ 已添加：${parsed.date} ${parsed.start}-${parsed.end} · ${parsed.title}`;
+      pv.textContent = `已添加：${parsed.date} ${parsed.start}-${parsed.end} · ${parsed.title}`;
       pv.classList.remove('hidden');
       document.getElementById('ai-nl-input').value = '';
       render(); await persistAndScheduleSync();
@@ -3561,8 +3771,8 @@
     });
     document.getElementById('btn-wr-copy').addEventListener('click', async () => {
       const txt = document.getElementById('wr-content').value;
-      try { await navigator.clipboard.writeText(txt); showToast('📋 周报已复制到剪贴板'); }
-      catch { document.getElementById('wr-content').select(); document.execCommand('copy'); showToast('📋 周报已复制'); }
+      try { await navigator.clipboard.writeText(txt); showToast('周报已复制到剪贴板'); }
+      catch { document.getElementById('wr-content').select(); document.execCommand('copy'); showToast('周报已复制'); }
     });
     document.getElementById('btn-open-bell-from-set').addEventListener('click', () => {
       closeModal('modal-settings');
@@ -3579,7 +3789,7 @@
     document.getElementById('sw-frosted-blur')?.addEventListener('change', async (e) => {
       appState.config.ui.frostedBlur = !!e.target.checked;
       render(); await persistAndScheduleSync(false);
-      showToast(appState.config.ui.frostedBlur ? '🫧 已开启毛玻璃模糊特效' : '已关闭毛玻璃模糊特效');
+      showToast(appState.config.ui.frostedBlur ? '已开启毛玻璃模糊特效' : '已关闭毛玻璃模糊特效');
     });
     document.getElementById('sel-font-family')?.addEventListener('change', async (e) => {
       appState.config.ui.fontFamily = e.target.value;
@@ -3628,7 +3838,7 @@
     document.getElementById('sw-month-course')?.addEventListener('change', async (e) => {
       appState.config.ui.monthShowCourse = !!e.target.checked;
       render(); await persistAndScheduleSync(false);
-      showToast(appState.config.ui.monthShowCourse ? '📚 月视图：已开启显示日常课表' : '🙈 月视图：已设为默认不显示课表');
+      showToast(appState.config.ui.monthShowCourse ? '月视图：已开启显示日常课表' : '月视图：已设为默认不显示课表');
     });
     document.getElementById('topbar-countdown-pill')?.addEventListener('click', openCountdownModal);
     document.getElementById('btn-open-cd-from-set')?.addEventListener('click', () => {
@@ -3651,7 +3861,7 @@
       renderCountdownModal();
       renderCountdownPill();
       await persistAndScheduleSync();
-      showToast(`🎯 已添加倒数日「${title}」`);
+      showToast(`已添加倒数日「${title}」`);
     });
     document.getElementById('sw-show-countdown')?.addEventListener('change', async (e) => {
       appState.config.ui.showCountdown = !!e.target.checked;
@@ -3665,12 +3875,12 @@
     document.getElementById('sw-fullscreen-dnd')?.addEventListener('change', async (e) => {
       appState.config.ui.fullscreenDnd = !!e.target.checked;
       await persistAndScheduleSync(false);
-      showToast(appState.config.ui.fullscreenDnd ? '🎬 已开启全屏投屏/PPT 自动静默提醒' : '已关闭全屏自动静默');
+      showToast(appState.config.ui.fullscreenDnd ? '已开启全屏投屏/PPT 自动静默提醒' : '已关闭全屏自动静默');
     });
     document.getElementById('sw-edge-snap')?.addEventListener('change', async (e) => {
       appState.config.ui.edgeSnap = !!e.target.checked;
       await persistAndScheduleSync(false);
-      showToast(appState.config.ui.edgeSnap ? '🧲 已开启屏幕边缘磁吸对齐' : '已关闭窗口边缘磁吸');
+      showToast(appState.config.ui.edgeSnap ? '已开启屏幕边缘磁吸对齐' : '已关闭窗口边缘磁吸');
     });
     document.getElementById('opt-lan-enabled')?.addEventListener('change', async (e) => {
       const lanEnabled = !!e.target.checked;
@@ -3681,8 +3891,8 @@
         const box = document.getElementById('lan-url-box');
         if (box) {
           box.innerHTML = !lanEnabled
-            ? '📡 局域网同步服务已关闭（开启上方开关后即可用手机访问）'
-            : ((lan.urls && lan.urls.length) ? `📱 <strong>手机同 Wi-Fi 访问地址</strong>：<code>${lan.urls.join(' / ')}</code>` : '未检测到局域网 IP。');
+            ? '局域网同步服务已关闭（开启上方开关后即可用手机访问）'
+            : ((lan.urls && lan.urls.length) ? `<strong>手机同 Wi-Fi 访问地址</strong>：<code>${lan.urls.join(' / ')}</code>` : '未检测到局域网 IP。');
         }
       }
       await persistAndScheduleSync(false);
@@ -3714,7 +3924,7 @@
     document.getElementById('sw-show-yiji')?.addEventListener('change', async (e) => {
       appState.config.ui.showYiJi = !!e.target.checked;
       render(); await persistAndScheduleSync(false);
-      showToast(appState.config.ui.showYiJi ? '💡 悬停日期表头、月历或农历格即可查看今日宜忌' : '已关闭黄历忌宜提示');
+      showToast(appState.config.ui.showYiJi ? '悬停日期表头、月历或农历格即可查看今日宜忌' : '已关闭黄历忌宜提示');
     });
 
     document.querySelectorAll('[data-bullet-style]').forEach(btn => btn.addEventListener('click', async () => {
@@ -3732,7 +3942,7 @@
     document.getElementById('sw-auto-rollover')?.addEventListener('change', async (e) => {
       appState.config.ui.autoRollover = !!e.target.checked;
       render(); await persistAndScheduleSync(false);
-      showToast(appState.config.ui.autoRollover ? '↪ 已开启：未完成待办 30 天内自动顺延至今天' : '已关闭跨日自动顺延');
+      showToast(appState.config.ui.autoRollover ? '已开启：未完成待办 30 天内自动顺延至今天' : '已关闭跨日自动顺延');
     });
     document.getElementById('sel-done-sound')?.addEventListener('change', async (e) => {
       appState.config.ui.doneSound = e.target.value;
@@ -3777,7 +3987,7 @@
           ensureUiPrefs().hotkeys[hkKey].key = combo;
           render();
           await persistAndScheduleSync(false);
-          showToast(`⌨ 已将快捷键修改为 ${combo}`);
+          showToast(`已将快捷键修改为 ${combo}`);
         });
       }
       if (sw) {
@@ -3827,20 +4037,20 @@
         const amList = bellBatchDraft.filter(p => toMin(p.start) < 750);
         const pmList = bellBatchDraft.filter(p => toMin(p.start) >= 750 && toMin(p.start) < 1080);
         document.getElementById('bell-noon-badge').textContent = (amList.length && pmList.length)
-          ? `🍱 中午休息：${formatGapDuration(Math.max(0, toMin(pmList[0].start) - toMin(amList[amList.length - 1].end)))}`
+          ? `中午休息：${formatGapDuration(Math.max(0, toMin(pmList[0].start) - toMin(amList[amList.length - 1].end)))}`
           : `共提取 ${bellBatchDraft.length} 节`;
         renderBellBatchPreview();
         if (sumEl) {
-          sumEl.innerHTML = `✅ ${parsed.notes.join(' · ')}（已自动过滤眼操/课间/用餐等非上课行，下方可直接微调后点「一键应用全天作息」）`;
+          sumEl.innerHTML = `${parsed.notes.join(' · ')}（已自动过滤眼操/课间/用餐等非上课行，下方可直接微调后点「一键应用全天作息」）`;
           sumEl.classList.remove('hidden');
         }
-        showToast(`⚡ 已直接提取 ${bellBatchDraft.length} 个节次到排表预览`);
+        showToast(`已直接提取 ${bellBatchDraft.length} 个节次到排表预览`);
         return;
       }
 
       if (!parsed.notes.length) {
         if (sumEl) {
-          sumEl.innerHTML = '⚠️ 未从文本中识别到有效时段（例如 <code>08:00-08:40</code> 或「早上8点开始、下午2点上课」），请检查粘贴内容后重试';
+          sumEl.innerHTML = '未从文本中识别到有效时段（例如 <code>08:00-08:40</code> 或「早上8点开始、下午2点上课」），请检查粘贴内容后重试';
           sumEl.classList.remove('hidden');
         }
         showToast('未能识别有效作息规则，请补充时间段');
@@ -3849,10 +4059,10 @@
 
       recalcBellBatchDraft();
       if (sumEl) {
-        sumEl.textContent = `✅ 已自动识别：${parsed.notes.join(' · ')}（下方每节与课间已重算）`;
+        sumEl.textContent = `已自动识别：${parsed.notes.join(' · ')}（下方每节与课间已重算）`;
         sumEl.classList.remove('hidden');
       }
-      showToast('⚡ AI 已识别作息参数并重排全天节次');
+      showToast('AI 已识别作息参数并重排全天节次');
     }
     document.getElementById('btn-bb-ai-parse').addEventListener('click', applyBellAiParseProd);
     document.getElementById('bb-ai-input').addEventListener('keydown', (e) => {
@@ -3926,7 +4136,7 @@
       closeModal('modal-bell-batch');
       render();
       await persistAndScheduleSync();
-      showToast(`⚡ 已批量更新 ${newPeriods.length} 个节次，左侧时间轴与课表已同步校准！`);
+      showToast(`已批量更新 ${newPeriods.length} 个节次，左侧时间轴与课表已同步校准！`);
     });
 
     document.querySelectorAll('[data-set-tab]').forEach(btn => {
@@ -3940,7 +4150,7 @@
       appState.config.ui.locked = nextLocked;
       await window.SyncBridge.setDesktopOptions({ locked: nextLocked });
       await persistAndScheduleSync(false);
-      showToast(nextLocked ? '🔒 已锁定并下沉固定在桌面最底层（防 Win+D、锁死课表，仍可随时增删待办）' : '🔓 已解锁：恢复正常窗口层级与课表编辑，点击桌面空白处不自动最小化');
+      showToast(nextLocked ? '已锁定并下沉固定在桌面最底层（防 Win+D、锁死课表，仍可随时增删待办）' : '已解锁：恢复正常窗口层级与课表编辑，点击桌面空白处不自动最小化');
     };
     document.getElementById('btn-lock').addEventListener('click', toggleLock);
 
@@ -4023,7 +4233,7 @@
       const noteOnlyChanged = !timeChanged && nextNote !== (activeRescheduleCtx.note || '');
       if (!timeChanged && !noteOnlyChanged && colorUpdated) {
         render(); await persistAndScheduleSync();
-        showToast('🎨 已更新课程背景色');
+        showToast('已更新课程背景色');
         return;
       }
       if (isClass && baseC && timeChanged) {
@@ -4139,7 +4349,7 @@
       document.getElementById('wk-end').value = parsed.end;
       document.getElementById('wk-urgent').checked = parsed.urgent;
       updateWorkConflictPreview();
-      showToast(`✨ 已自动识别：${parsed.date.slice(5)} ${parsed.start}-${parsed.end}`);
+      showToast(`已自动识别：${parsed.date.slice(5)} ${parsed.start}-${parsed.end}`);
     }
     document.getElementById('btn-wk-ai-fill')?.addEventListener('click', fillWorkModalFromAi);
     document.getElementById('wk-ai-raw')?.addEventListener('keydown', (e) => {
@@ -4149,35 +4359,52 @@
     ['wk-date', 'wk-start', 'wk-end'].forEach(id => document.getElementById(id).addEventListener('input', updateWorkConflictPreview));
     document.getElementById('btn-wk-save').addEventListener('click', async () => {
       const title = document.getElementById('wk-title').value.trim();
-      const date = document.getElementById('wk-date').value, start = document.getElementById('wk-start').value, end = document.getElementById('wk-end').value;
-      if (!title || !date || !start || !end || toMin(end) <= toMin(start)) { showToast('请填写事项名称和正确的起止时间'); return; }
+      const date = document.getElementById('wk-date').value;
+      const allDay = !!document.getElementById('wk-allday')?.checked;
+      const start = allDay ? '08:00' : document.getElementById('wk-start').value;
+      const end = allDay ? '09:00' : document.getElementById('wk-end').value;
+      if (!title || !date || (!allDay && (!start || !end || toMin(end) <= toMin(start)))) { showToast('请填写事项名称和正确的起止时间'); return; }
       const now = Date.now();
       const repeat = document.getElementById('wk-repeat')?.value || 'none';
       const checkedDone = document.getElementById('wk-done').checked;
+      const extras = window.TLCv2 ? window.TLCv2.getWorkExtras() : { subtasks: [], attachments: [] };
       const rec = {
-        title, date, start, end, repeat,
+        title, date, start, end, allDay, repeat,
+        category: document.getElementById('wk-category')?.value || '教学',
+        repeatUntil: document.getElementById('wk-repeat-until')?.value || '',
         urgent: document.getElementById('wk-urgent').checked,
+        repeatNag: !!document.getElementById('wk-repeat-nag')?.checked,
         done: repeat === 'none' ? checkedDone : false,
         note: document.getElementById('wk-note').value.trim(),
+        subtasks: extras.subtasks,
+        attachments: extras.attachments,
         updatedAt: now, deleted: false,
       };
       if (activeWorkId) {
         const target = appState.data.works.find(x => x.id === activeWorkId);
-        Object.assign(target, rec);
-        if (repeat !== 'none') toggleWorkDoneOnDate(target, date, checkedDone);
+        if (target) {
+          const prev = { ...target };
+          Object.assign(target, rec);
+          if (repeat !== 'none') toggleWorkDoneOnDate(target, date, checkedDone);
+          if (window.TLCv2) window.TLCv2.recordOp(`编辑待办「${title}」`, () => { Object.assign(target, prev); target.updatedAt = Date.now(); });
+        }
       } else {
         const item = { id: uid('w'), ...rec };
         if (repeat !== 'none' && checkedDone) item.doneDates = [date];
         appState.data.works.push(item);
+        if (window.TLCv2) window.TLCv2.recordOp(`新建待办「${title}」`, () => { appState.data.works = appState.data.works.filter(x => x.id !== item.id); });
       }
       closeModal('modal-work'); render(); await persistAndScheduleSync();
-      showToast(repeat !== 'none' ? '已保存重复待办事项' : '已保存干活事项');
+      showToast(repeat !== 'none' ? '已保存重复待办事项' : '已保存待办事项', true);
     });
     document.getElementById('btn-wk-delete').addEventListener('click', async () => {
       const w = appState.data.works.find(x => x.id === activeWorkId);
-      if (w) { w.deleted = true; w.updatedAt = Date.now(); }
+      if (w) {
+        w.deleted = true; w.deletedAt = Date.now(); w.updatedAt = Date.now();
+        if (window.TLCv2) window.TLCv2.recordOp(`删除待办「${w.title}」`, () => { w.deleted = false; delete w.deletedAt; w.updatedAt = Date.now(); });
+      }
       closeModal('modal-work'); render(); await persistAndScheduleSync();
-      showToast('已删除事项');
+      showToast('已移入回收站', true);
     });
 
     // 课表与作息管理弹窗（支持双击编辑 + 多班级管理）
@@ -4345,10 +4572,18 @@
       if (typeof window.desktopApi.onHotkeyAction === 'function') {
         window.desktopApi.onHotkeyAction(async (action) => {
           if (action === 'priv') togglePrivacyMask();
-          else if (action === 'memo') {
+          else if (action === 'quick-capture') {
+            if (window.TLCv2) window.TLCv2.openQuickCapture();
+          } else if (action === 'memo') {
             if (appState?.config?.ui?.homeroomMode) await setHomeroomMode(false);
             openWorkModal(null);
           }
+        });
+      }
+      if (typeof window.desktopApi.onPassThroughChanged === 'function') {
+        window.desktopApi.onPassThroughChanged((enabled) => {
+          document.getElementById('passthrough-banner')?.classList.toggle('hidden', !enabled);
+          if (enabled) showToast('已开启鼠标穿透（Ctrl+Alt+M 可随时恢复）');
         });
       }
     }
@@ -4452,12 +4687,22 @@
     document.getElementById('opt-reminder').addEventListener('change', async (e) => {
       appState.config.ui.reminderEnabled = !!e.target.checked;
       await persistAndScheduleSync(false);
-      showToast(appState.config.ui.reminderEnabled ? '🔔 已开启上课前 5 分钟与待办到点提醒' : '已静音卡片提醒');
+      showToast(appState.config.ui.reminderEnabled ? '已开启上课前 5 分钟与待办到点提醒' : '已静音卡片提醒');
     });
     document.getElementById('btn-test-reminder').addEventListener('click', () => {
-      showReminderCard({ title: '🔔 还有 5 分钟上课（试听）', body: '<strong>902 历史</strong><br/>上课时间：08:00 - 08:40，请提前准备教学资料', urgent: false });
+      showReminderCard({ title: '还有 5 分钟上课（试听）', body: '<strong>902 历史</strong><br/>上课时间：08:00 - 08:40，请提前准备教学资料', urgent: false });
     });
     document.getElementById('btn-rem-close').addEventListener('click', () => document.getElementById('reminder-popup').classList.add('hidden'));
+    const snoozeActiveReminder = async (mins) => {
+      if (activeReminderWorkId) {
+        const w = (appState.data.works || []).find(x => x.id === activeReminderWorkId);
+        if (w) { w.snoozeUntil = Date.now() + mins * 60000; w.updatedAt = Date.now(); await persistAndScheduleSync(false); }
+      }
+      document.getElementById('reminder-popup').classList.add('hidden');
+      showToast(`已延后 ${mins} 分钟再次提醒`);
+    };
+    document.getElementById('btn-rem-snooze-10')?.addEventListener('click', () => snoozeActiveReminder(10));
+    document.getElementById('btn-rem-snooze-30')?.addEventListener('click', () => snoozeActiveReminder(30));
     document.getElementById('btn-rem-action').addEventListener('click', async () => {
       if (activeReminderWorkId) {
         const w = (appState.data.works || []).find(x => x.id === activeReminderWorkId);
@@ -4465,7 +4710,7 @@
           toggleWorkDoneOnDate(w, activeReminderWorkDate || w.date || fmtDate(new Date()), true);
           w.updatedAt = Date.now();
           if (appState.config.ui.doneSound !== 'none') playSoundEffect(appState.config.ui.doneSound);
-          render(); await persistAndScheduleSync(); showToast(`☑ 已完成：${w.title}`);
+          render(); await persistAndScheduleSync(); showToast(`已完成：${w.title}`);
         }
       }
       document.getElementById('reminder-popup').classList.add('hidden');
@@ -4481,7 +4726,7 @@
       const label = document.getElementById('dm-holiday-label').value.trim() || '法定节假日';
       appState.data.dayOverrides[activeDayModeDate] = { type: 'holiday', label };
       closeModal('modal-day-mode'); render(); await persistAndScheduleSync(false);
-      showToast(`🏖 已将 ${activeDayModeDate.slice(5)} 标记为「${label}」`);
+      showToast(`已将 ${activeDayModeDate.slice(5)} 标记为「${label}」`);
     });
     document.getElementById('btn-dm-set-makeup').addEventListener('click', async () => {
       if (!activeDayModeDate) return;
@@ -4490,17 +4735,20 @@
       const wdNames = { 1: '周一', 2: '周二', 3: '周三', 4: '周四', 5: '周五' };
       appState.data.dayOverrides[activeDayModeDate] = { type: 'makeup', sourceWeekday: wd, label: `补${wdNames[wd]}` };
       closeModal('modal-day-mode'); render(); await persistAndScheduleSync(false);
-      showToast(`📚 已将 ${activeDayModeDate.slice(5)} 设为调休补课（按${wdNames[wd]}课表）`);
+      showToast(`已将 ${activeDayModeDate.slice(5)} 设为调休补课（按${wdNames[wd]}课表）`);
     });
     document.getElementById('btn-dm-clear').addEventListener('click', async () => {
       if (!activeDayModeDate || !appState.data.dayOverrides) return;
       delete appState.data.dayOverrides[activeDayModeDate];
       closeModal('modal-day-mode'); render(); await persistAndScheduleSync(false);
-      showToast(`↩ 已恢复 ${activeDayModeDate.slice(5)} 正常排课`);
+      showToast(`已恢复 ${activeDayModeDate.slice(5)} 正常排课`);
     });
   }
 
   let todoOverviewFilter = 'all';
+  let todoOverviewCategory = '全部';
+  let todoOverviewSearch = '';
+  const todoOverviewCollapsed = {};
   let todoOvClickTimer = null;
 
   function resolveWorkOverviewDate(w, todayStr) {
@@ -4518,14 +4766,17 @@
     const panel = document.getElementById('todo-overview-panel');
     const listEl = document.getElementById('todo-ov-list');
     const btn = document.getElementById('btn-todo-overview');
+    const btnLbl = document.getElementById('btn-todo-ov-label');
     const cntEl = document.getElementById('todo-ov-count');
+    const catsEl = document.getElementById('todo-ov-cats');
     if (!panel || !listEl || !btn || !appState) return;
 
     const isOpen = !!appState.config.ui.todoOverviewOpen;
     const todayStr = fmtDate(new Date());
     const todayDate = parseDate(todayStr);
-    const yesterdayStr = fmtDate(addDays(todayDate, -1));
     const tomorrowStr = fmtDate(addDays(todayDate, 1));
+    const sf = (n, s = 11) => (window.SFIcons ? window.SFIcons.svg(n, s) : '');
+    const catColors = window.TLCv2?.CAT_COLORS || { '教学': '#007aff', '班主任': '#5856d6', '教研': '#ff9500', '家校': '#34c759', '个人': '#af52de' };
 
     const entries = (appState.data.works || [])
       .filter(w => !w.deleted)
@@ -4535,118 +4786,143 @@
       });
     const pendingCnt = entries.filter(e => !e.done).length;
     btn.classList.toggle('active', isOpen);
-    btn.textContent = pendingCnt ? `📋 待办通览(${pendingCnt})` : '📋 待办通览';
+    if (btnLbl) btnLbl.textContent = pendingCnt ? `待办通览(${pendingCnt})` : '待办通览';
     panel.classList.toggle('hidden', !isOpen);
     document.querySelectorAll('[data-ov-filter]').forEach(b => {
       b.classList.toggle('active', b.dataset.ovFilter === todoOverviewFilter);
     });
+    if (window.TLCv2) window.TLCv2.syncSegment(document.getElementById('seg-ov-filter'));
 
-    const filtered = entries.filter(it => {
-      if (todoOverviewFilter === 'pending') return !it.done;
-      if (todoOverviewFilter === 'done') return it.done;
+    if (catsEl) {
+      const cats = ['全部', ...Object.keys(catColors)];
+      catsEl.innerHTML = cats.map(c => {
+        const dot = catColors[c] ? `<span class="cat-dot" style="background:${catColors[c]};"></span>` : '';
+        return `<button type="button" class="cat-chip ${todoOverviewCategory === c ? 'active' : ''}" data-ov-cat="${c}">${dot}${c}</button>`;
+      }).join('');
+      catsEl.querySelectorAll('[data-ov-cat]').forEach(b => b.addEventListener('click', () => {
+        todoOverviewCategory = b.dataset.ovCat;
+        renderTodoOverview(false);
+      }));
+    }
+
+    const q = todoOverviewSearch.trim().toLowerCase();
+    const filtered = entries.filter(({ w, done }) => {
+      if (todoOverviewFilter === 'pending' && done) return false;
+      if (todoOverviewFilter === 'done' && !done) return false;
+      if (todoOverviewCategory !== '全部' && (w.category || '教学') !== todoOverviewCategory) return false;
+      if (q) {
+        const hay = `${w.title || ''} ${w.note || ''} ${w.category || ''} ${(w.subtasks || []).map(s => s.text).join(' ')}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
       return true;
     }).sort((a, b) =>
       a.effectiveDate.localeCompare(b.effectiveDate) ||
-      (toMin(a.w.start) - toMin(b.w.start)) ||
-      (toMin(a.w.end) - toMin(b.w.end))
+      (Number(!!b.w.allDay) - Number(!!a.w.allDay)) ||
+      (toMin(a.w.start) - toMin(b.w.start))
     );
 
-    if (cntEl) cntEl.textContent = `共 ${filtered.length} 项`;
+    if (cntEl) cntEl.textContent = `${filtered.length} 项`;
     if (!isOpen) return;
 
     if (!filtered.length) {
       const emptyTxt = todoOverviewFilter === 'done'
         ? '暂无已完成的待办事项'
-        : (todoOverviewFilter === 'pending' ? '🎉 所有待办都已完成啦！' : '暂无待办事项，点击右上角「+ 新建」添加');
-      listEl.innerHTML = `<div style="text-align:center;color:var(--text-muted);font-size:12px;padding:28px 12px;line-height:1.6;">${emptyTxt}</div>`;
+        : (todoOverviewFilter === 'pending' ? '当前没有未完成待办' : '暂无匹配待办，点击右上角 + 添加');
+      listEl.innerHTML = `<div class="empty-tip">${emptyTxt}</div>`;
       return;
     }
 
-    const groups = [];
-    for (const item of filtered) {
-      let last = groups[groups.length - 1];
-      if (!last || last.date !== item.effectiveDate) {
-        last = { date: item.effectiveDate, items: [] };
-        groups.push(last);
-      }
-      last.items.push(item);
-    }
+    const sections = [
+      { key: 'overdue', title: '已逾期', cls: 'is-overdue', items: [] },
+      { key: 'today', title: '今天', cls: 'is-today', items: [] },
+      { key: 'tomorrow', title: '明天', cls: '', items: [] },
+      { key: 'later', title: '后续日程', cls: '', items: [] },
+    ];
+    filtered.forEach(it => {
+      if (it.effectiveDate < todayStr && !it.done) sections[0].items.push(it);
+      else if (it.effectiveDate === todayStr) sections[1].items.push(it);
+      else if (it.effectiveDate === tomorrowStr) sections[2].items.push(it);
+      else sections[3].items.push(it);
+    });
 
-    let currentMarked = false;
-    listEl.innerHTML = groups.map(g => {
-      const d = parseDate(g.date);
-      const isToday = g.date === todayStr;
-      const relTag = isToday ? '今天' : (g.date === tomorrowStr ? '明天' : (g.date === yesterdayStr ? '昨天' : (g.date < todayStr ? '已过' : '')));
-      const anchorAttr = (!currentMarked && g.date >= todayStr) ? (currentMarked = true, 'data-ov-anchor="current"') : '';
-      const relHtml = relTag
-        ? `<span style="font-size:10px;padding:0 5px;border-radius:999px;font-weight:600;${isToday ? 'background:rgba(0,122,255,0.16);color:var(--today-accent);' : 'color:var(--text-muted);'}">${relTag}</span>`
-        : '';
-      const itemsHtml = g.items.map(({ w, effectiveDate, done }, idx) => {
+    listEl.innerHTML = sections.filter(s => s.items.length > 0).map(sec => {
+      const collapsed = !!todoOverviewCollapsed[sec.key];
+      const rowsHtml = collapsed ? '' : `<div class="rem-group-card">${sec.items.map(({ w, effectiveDate, done }, idx) => {
+        const cat = w.category || '教学';
+        const catColor = catColors[cat] || '#8e8e93';
         const rep = w.repeat || 'none';
-        const repTag = REPEAT_BADGE_MAP[rep]
-          ? `<span style="font-size:10px;color:var(--apple-blue);margin-left:4px;">${REPEAT_BADGE_MAP[rep]}</span>`
-          : '';
-        const tip = `单击定位到日历该日 · 双击编辑待办${w.note ? '\n备注：' + w.note : ''}`;
-        return `
-          <div class="todo-ov-item ${w.urgent ? 'urgent' : ''} ${done ? 'done' : ''}" data-ov-item="${w.id}" data-ov-date="${effectiveDate}" title="${escapeAttr(tip)}">
-            <span class="todo-ov-check" data-ov-done="${w.id}" data-ov-eff="${effectiveDate}" title="${done ? '标记为未完成' : '标记为已完成'}">${done ? '☑' : '☐'}</span>
-            <div class="todo-ov-main">
-              <div class="todo-ov-time">
-                <span>${w.start} - ${w.end}</span>
-                ${w.urgent ? '<span style="font-size:10px;padding:0 4px;border-radius:4px;background:rgba(255,59,48,0.16);color:var(--apple-red);">重要</span>' : ''}
-              </div>
-              <div class="todo-ov-title">${formatWorkPrefix(idx)}${escapeHtml(w.title)}${repTag}</div>
+        const subTotal = Array.isArray(w.subtasks) ? w.subtasks.length : 0;
+        const subDone = subTotal ? w.subtasks.filter(s => s.done).length : 0;
+        const attCount = Array.isArray(w.attachments) ? w.attachments.length : 0;
+        const isOver = effectiveDate < todayStr && !done;
+        return `<div class="todo-ov-item ${done ? 'done' : ''}" draggable="true" data-ov-item="${w.id}" data-ov-date="${effectiveDate}">
+          <button type="button" class="rem-radio ${w.urgent ? 'important' : ''} ${done ? 'done' : ''}" data-ov-done="${w.id}" data-ov-eff="${effectiveDate}" aria-label="勾选完成"></button>
+          <div class="todo-ov-main">
+            <div class="todo-ov-title">${formatWorkPrefix(idx)}${escapeHtml(w.title)}</div>
+            <div class="todo-ov-meta">
+              <span style="${isOver ? 'color:var(--apple-red);font-weight:600;' : ''}">${effectiveDate.slice(5).replace('-', '/')} ${w.allDay ? '全天' : w.start}</span>
+              <span class="meta-pill"><span class="cat-dot" style="background:${catColor};"></span>${escapeHtml(cat)}</span>
+              ${rep !== 'none' ? `<span class="meta-pill">${sf('repeat', 10)}${REPEAT_BADGE_MAP[rep] || '重复'}</span>` : ''}
+              ${subTotal ? `<span class="meta-pill">${subDone}/${subTotal}</span>` : ''}
+              ${attCount ? `<span class="meta-pill">${sf('paperclip', 10)}${attCount}</span>` : ''}
             </div>
-            <div class="todo-ov-actions">
-              <button type="button" class="todo-ov-act-btn" data-ov-edit="${w.id}" title="编辑待办">✎</button>
-              <button type="button" class="todo-ov-act-btn del" data-ov-del="${w.id}" title="删除待办">✕</button>
-            </div>
-          </div>`;
-      }).join('');
-      return `
-        <div class="todo-ov-date-group" ${anchorAttr}>
-          <div class="todo-ov-date-hdr ${isToday ? 'is-today' : ''}" data-ov-jump-date="${g.date}" title="点击定位左侧日历到 ${g.date}">
-            <span>${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS_CN[d.getDay()]}</span>
-            ${relHtml}
           </div>
-          ${itemsHtml}
+          <div class="todo-ov-actions">
+            <button type="button" class="todo-ov-act-btn" data-ov-edit="${w.id}" title="编辑">${sf('edit', 12)}</button>
+            <button type="button" class="todo-ov-act-btn del" data-ov-del="${w.id}" title="删除">${sf('trash', 12)}</button>
+          </div>
         </div>`;
+      }).join('')}</div>`;
+      return `<div class="todo-ov-date-group" ${sec.key === 'today' ? 'data-ov-anchor="current"' : ''}>
+        <div class="todo-ov-date-hdr ${sec.cls}" data-ov-sec="${sec.key}">
+          <span>${sec.title}（${sec.items.length}）</span>
+          <span style="transform:rotate(${collapsed ? -90 : 0}deg);transition:transform 0.16s ease;">${sf('chevronDown', 12)}</span>
+        </div>
+        ${rowsHtml}
+      </div>`;
     }).join('');
 
+    listEl.querySelectorAll('[data-ov-sec]').forEach(el => el.addEventListener('click', () => {
+      const k = el.dataset.ovSec;
+      todoOverviewCollapsed[k] = !todoOverviewCollapsed[k];
+      renderTodoOverview(false);
+    }));
     listEl.querySelectorAll('[data-ov-done]').forEach(el => el.addEventListener('click', async (e) => {
       e.stopPropagation();
       const w = (appState.data.works || []).find(x => x.id === el.dataset.ovDone);
       if (!w) return;
-      const nowDone = toggleWorkDoneOnDate(w, el.dataset.ovEff || w.date || todayStr);
+      const eff = el.dataset.ovEff || w.date || todayStr;
+      const prev = isWorkDoneOnDate(w, eff);
+      const nowDone = toggleWorkDoneOnDate(w, eff);
       w.updatedAt = Date.now();
+      if (window.TLCv2) window.TLCv2.recordOp(`${nowDone ? '完成' : '重开'}「${w.title}」`, () => { toggleWorkDoneOnDate(w, eff, prev); w.updatedAt = Date.now(); });
       if (nowDone && appState.config.ui.doneSound !== 'none') playSoundEffect(appState.config.ui.doneSound);
       render();
       await persistAndScheduleSync();
+      showToast(nowDone ? `已完成：${w.title}` : `已恢复：${w.title}`, true);
     }));
     listEl.querySelectorAll('[data-ov-edit]').forEach(el => el.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
       openWorkModal(el.dataset.ovEdit);
     }));
     listEl.querySelectorAll('[data-ov-del]').forEach(el => el.addEventListener('click', async (e) => {
       e.stopPropagation();
-      if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
       const w = (appState.data.works || []).find(x => x.id === el.dataset.ovDel);
-      if (w) {
-        w.deleted = true;
-        w.updatedAt = Date.now();
-        render();
-        await persistAndScheduleSync();
-        showToast('已删除待办事项');
-      }
-    }));
-    listEl.querySelectorAll('[data-ov-jump-date]').forEach(el => el.addEventListener('click', () => {
-      const ds = el.dataset.ovJumpDate;
-      anchorDate = parseDate(ds);
+      if (!w) return;
+      w.deleted = true; w.deletedAt = Date.now(); w.updatedAt = Date.now();
+      if (window.TLCv2) window.TLCv2.recordOp(`删除「${w.title}」`, () => { w.deleted = false; delete w.deletedAt; w.updatedAt = Date.now(); });
       render();
-      showToast(`📅 已定位到 ${ds}`);
+      await persistAndScheduleSync();
+      showToast('已移入回收站', true);
     }));
     listEl.querySelectorAll('[data-ov-item]').forEach(el => {
+      el.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('text/tlc-work', el.dataset.ovItem);
+      });
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (window.TLCv2) window.TLCv2.showWorkCtxMenu(e.clientX, e.clientY, el.dataset.ovItem, el.dataset.ovDate);
+      });
       el.addEventListener('click', (e) => {
         if (e.target.closest('[data-ov-done], [data-ov-edit], [data-ov-del]')) return;
         const ds = el.dataset.ovDate;
@@ -4655,13 +4931,12 @@
           todoOvClickTimer = null;
           anchorDate = parseDate(ds);
           render();
-          showToast(`📅 已定位到 ${ds}`);
+          showToast(`已定位到 ${ds}`);
         }, 210);
       });
       el.addEventListener('dblclick', (e) => {
         if (e.target.closest('[data-ov-done], [data-ov-edit], [data-ov-del]')) return;
-        e.preventDefault();
-        e.stopPropagation();
+        e.preventDefault(); e.stopPropagation();
         if (todoOvClickTimer) { clearTimeout(todoOvClickTimer); todoOvClickTimer = null; }
         openWorkModal(el.dataset.ovItem);
       });
@@ -4676,11 +4951,12 @@
   function renderInbox() {
     const box = document.getElementById('inbox-list');
     const toggleBtn = document.getElementById('btn-inbox-toggle');
+    const toggleLbl = document.getElementById('btn-inbox-label');
     if (!box || !toggleBtn || !appState) return;
     const ui = appState?.config?.ui || DEFAULT_UI_PREFS;
     const inbox = Array.isArray(appState.data.inbox) ? appState.data.inbox : [];
     const pendingCnt = inbox.filter(x => !x.done).length;
-    toggleBtn.textContent = pendingCnt ? `📥 待排清单(${pendingCnt})` : '📥 待排清单';
+    if (toggleLbl) toggleLbl.textContent = pendingCnt ? `待排清单(${pendingCnt})` : '待排清单';
     let list = inbox.filter(x => ui.showDoneWork !== false || !x.done);
     if (ui.doneToBottom !== false) {
       list = list.slice().sort((a, b) => Number(!!a.done) - Number(!!b.done));
@@ -4723,7 +4999,7 @@
       appState.data.inbox = appState.data.inbox.filter(x => x.id !== item.id);
       if (appState.config.ui.homeroomMode) await setHomeroomMode(false);
       else { appState.config.ui.showWork = true; render(); await persistAndScheduleSync(); }
-      showToast(`📥 已为「${item.text}」排入今日空堂 ${slot.start}-${slot.end}`);
+      showToast(`已为「${item.text}」排入今日空堂 ${slot.start}-${slot.end}`);
     }));
   }
 
@@ -4782,7 +5058,7 @@
     document.getElementById('rem-title').textContent = title;
     document.getElementById('rem-title').style.color = urgent ? 'var(--apple-red)' : 'var(--apple-blue)';
     document.getElementById('rem-body').innerHTML = body;
-    document.getElementById('btn-rem-action').textContent = workId ? '☑ 标记完成' : '知道了';
+    document.getElementById('btn-rem-action').textContent = workId ? '标记完成' : '知道了';
     pop.classList.remove('hidden');
     playSoftChime();
     clearTimeout(reminderAutoHide);
@@ -4806,18 +5082,24 @@
       if (diff >= 1 && diff <= 5 && !firedReminders.has(key)) {
         firedReminders.add(key);
         const consecTag = c.isConsecutive ? '（连堂课）' : '';
-        showReminderCard({ title: `🔔 还有 ${diff} 分钟上课`, body: `<strong>${escapeHtml(c.title)}${consecTag}</strong><br/>上课时间：${c.start} - ${c.end}`, urgent: false });
+        showReminderCard({ title: `还有 ${diff} 分钟上课`, body: `<strong>${escapeHtml(c.title)}${consecTag}</strong><br/>上课时间：${c.start} - ${c.end}`, urgent: false });
         return;
       }
     }
     if (!appState.config.ui.homeroomMode) {
       const wks = (appState.data.works || []).filter(w => doesWorkMatchDate(w, todayStr) && !isWorkDoneOnDate(w, todayStr));
       for (const w of wks) {
+        if (w.snoozeUntil && Date.now() < w.snoozeUntil) continue;
         const diff = nowMin - toMin(w.start);
+        const nagKey = `${todayStr}:nag:${w.id}:${Math.floor(Date.now() / 600000)}`;
         const key = `${todayStr}:w:${w.id}:${w.start}`;
-        if (diff >= 0 && diff <= 2 && !firedReminders.has(key)) {
+        const shouldNag = appState.config.ui.repeatNagEnabled !== false && (w.repeatNag || w.urgent) && diff >= 10 && !firedReminders.has(nagKey);
+        if ((diff >= 0 && diff <= 2 && !firedReminders.has(key)) || shouldNag) {
           firedReminders.add(key);
-          showReminderCard({ title: '⏰ 待办事项已到点', body: `<strong>${escapeHtml(w.title)}</strong><br/>计划时间：${w.start} - ${w.end}`, urgent: !!w.urgent, workId: w.id, workDate: todayStr });
+          if (shouldNag) firedReminders.add(nagKey);
+          const title = shouldNag ? '重要待办重复提醒' : '待办事项已到点';
+          showReminderCard({ title, body: `<strong>${escapeHtml(w.title)}</strong><br/>计划时间：${w.allDay ? '全天' : `${w.start} - ${w.end}`}`, urgent: !!(w.urgent || w.repeatNag), workId: w.id, workDate: todayStr });
+          if (window.TLCv2) window.TLCv2.dispatchWebhook(title, `${w.title}（${w.allDay ? '全天' : w.start}）`);
           return;
         }
       }
@@ -4864,7 +5146,7 @@
     const cur = appState.data.dayOverrides && appState.data.dayOverrides[ds];
     const dmBox = document.querySelector('#modal-day-mode .modal');
     if (dmBox) { dmBox.style.transform = ''; dmBox.dataset.dragOx = '0'; dmBox.dataset.dragOy = '0'; }
-    document.getElementById('dm-date-title').textContent = `📅 ${ds}（${WEEKDAYS_CN[d.getDay()]}）排课标记`;
+    document.getElementById('dm-date-title').textContent = `${ds}（${WEEKDAYS_CN[d.getDay()]}）排课标记`;
     if (cur && cur.type === 'holiday') document.getElementById('dm-holiday-label').value = cur.label || '法定节假日';
     if (cur && cur.type === 'makeup' && cur.sourceWeekday) document.getElementById('dm-makeup-wd').value = String(cur.sourceWeekday);
     openModal('modal-day-mode');
@@ -4872,13 +5154,54 @@
 
   async function init() {
     bindGlobalEvents();
+    document.getElementById('todo-ov-search')?.addEventListener('input', (e) => {
+      todoOverviewSearch = e.target.value;
+      renderTodoOverview(false);
+    });
     appState = await window.SyncBridge.loadState();
     ensureClassTimetables();
     ensureCountdowns();
     ensureUiPrefs();
     isUiLocked = !!appState?.config?.ui?.locked;
+    if (window.TLCv2) {
+      window.TLCv2.init({
+        getState: () => appState,
+        setState: (s) => { appState = s; },
+        render,
+        persist: (triggerSync) => persistAndScheduleSync(triggerSync),
+        openWorkModal,
+        openDayModeModal,
+        openRescheduleModal,
+        showReminderCard,
+        playSound: playSoundEffect,
+        fmtDate, parseDate, addDays, toMin, fromMin, uid,
+        parseNaturalLanguageWork,
+        getEffectiveCoursesForDate,
+        getVisibleWorksForDate,
+        isWorkDoneOnDate,
+        toggleWorkDone: async (workId, ds) => {
+          const w = (appState.data.works || []).find(x => x.id === workId);
+          if (!w) return;
+          const prev = isWorkDoneOnDate(w, ds);
+          const nowDone = toggleWorkDoneOnDate(w, ds);
+          w.updatedAt = Date.now();
+          window.TLCv2.recordOp(`${nowDone ? '完成' : '重开'}「${w.title}」`, () => { toggleWorkDoneOnDate(w, ds, prev); w.updatedAt = Date.now(); });
+          if (nowDone && appState.config.ui.doneSound !== 'none') playSoundEffect(appState.config.ui.doneSound);
+          render(); await persistAndScheduleSync();
+        },
+        softDeleteWork: async (workId) => {
+          const w = (appState.data.works || []).find(x => x.id === workId);
+          if (!w) return;
+          w.deleted = true; w.deletedAt = Date.now(); w.updatedAt = Date.now();
+          window.TLCv2.recordOp(`删除「${w.title}」`, () => { w.deleted = false; delete w.deletedAt; w.updatedAt = Date.now(); });
+          render(); await persistAndScheduleSync();
+          showToast('已移入回收站', true);
+        },
+      });
+    }
     render();
     pushAndroidWidgetSummary();
+    if (window.TLCv2) setTimeout(() => window.TLCv2.checkStartupOverdueSummary(), 3500);
 
     if (appState.config.webdav.password && appState.config.webdav.autoSync) {
       setTimeout(() => performSync(true), 1200);

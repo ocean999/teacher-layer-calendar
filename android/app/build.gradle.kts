@@ -11,8 +11,8 @@ android {
         applicationId = "com.teachercal.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.6.3"
+        versionCode = 13
+        versionName = "2.0.0"
     }
 
     buildTypes {

@@ -16,6 +16,7 @@ let mainWindow = null;
 let tray = null;
 let lanServer = null;
 let isLocked = false;
+let isPassThrough = false;
 let winZProc = null;
 let winZReady = false;
 let pendingWinZLines = [];
@@ -131,7 +132,7 @@ function createDefaultState() {
         fontFamily: 'system',
         fontSize: 13,
         textMainColor: '',
-        todayAccent: '#007aff',
+        todayAccent: '#ff3b30',
         restColBg: '',
         holidayColor: '#e11d48',
         solarTermColor: '#16a34a',
@@ -146,6 +147,11 @@ function createDefaultState() {
         showDoneWork: true,
         doneToBottom: true,
         autoRollover: false,
+        repeatNagEnabled: true,
+        webhookType: 'bark',
+        webhookUrl: '',
+        privacyPin: '',
+        lanRequireCode: false,
         doneSound: 'ding',
         remSound: 'chime',
         hotkeys: {
@@ -153,6 +159,8 @@ function createDefaultState() {
           priv: { key: 'Ctrl+Alt+F', enabled: true },
           lock: { key: 'Ctrl+Alt+L', enabled: true },
           memo: { key: 'Ctrl+Alt+N', enabled: true },
+          quickCapture: { key: 'Ctrl+Alt+Q', enabled: true },
+          passThrough: { key: 'Ctrl+Alt+M', enabled: true },
         },
       },
       bounds: null,
@@ -207,8 +215,11 @@ function createDefaultState() {
       inbox: [],
       countdowns: [],
       dayOverrides: {},
+      customStatutory: {},
+      historyLog: [],
     },
     lastSyncedAt: null,
+    lastEtagSummary: '',
   };
 }
 
@@ -259,6 +270,8 @@ function parseAndNormalizeState(rawText) {
     priv: { ...def.config.ui.hotkeys.priv, ...(rawUi.hotkeys?.priv || {}) },
     lock: { ...def.config.ui.hotkeys.lock, ...(rawUi.hotkeys?.lock || {}) },
     memo: { ...def.config.ui.hotkeys.memo, ...(rawUi.hotkeys?.memo || {}) },
+    quickCapture: { ...def.config.ui.hotkeys.quickCapture, ...(rawUi.hotkeys?.quickCapture || {}) },
+    passThrough: { ...def.config.ui.hotkeys.passThrough, ...(rawUi.hotkeys?.passThrough || {}) },
   };
   return {
     config: {
@@ -290,8 +303,13 @@ function parseAndNormalizeState(rawText) {
       dayOverrides: (parsed.data?.dayOverrides && typeof parsed.data.dayOverrides === 'object')
         ? parsed.data.dayOverrides
         : {},
+      customStatutory: (parsed.data?.customStatutory && typeof parsed.data.customStatutory === 'object')
+        ? parsed.data.customStatutory
+        : {},
+      historyLog: Array.isArray(parsed.data?.historyLog) ? parsed.data.historyLog.slice(0, 120) : [],
     },
     lastSyncedAt: parsed.lastSyncedAt || null,
+    lastEtagSummary: parsed.lastEtagSummary || '',
   };
 }
 
@@ -410,6 +428,94 @@ function mergeStatePayload(cur, payload = {}) {
     data: payload.data ? payload.data : cur.data,
     lastSyncedAt: payload.lastSyncedAt !== undefined ? payload.lastSyncedAt : cur.lastSyncedAt,
   };
+}
+
+function getSnapshotsDir() {
+  const dir = path.join(app.getPath('userData'), 'snapshots');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function pruneOldSnapshots(maxAgeDays = 14) {
+  try {
+    const dir = getSnapshotsDir();
+    const cutoff = Date.now() - maxAgeDays * 86400 * 1000;
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      const fp = path.join(dir, f);
+      const st = fs.statSync(fp);
+      if (st.mtimeMs < cutoff) fs.unlinkSync(fp);
+    }
+  } catch {}
+}
+
+function createSnapshot(note = '手动快照', autoKey = '') {
+  try {
+    const dir = getSnapshotsDir();
+    const id = autoKey || `snap-${Date.now()}`;
+    const fp = path.join(dir, `${id}.json`);
+    if (autoKey && fs.existsSync(fp)) return null;
+    const state = loadState();
+    const worksCount = (state.data?.works || []).filter(w => !w.deleted).length;
+    const coursesCount = (state.data?.timetable?.courses || []).filter(c => !c.deleted).length;
+    const payload = { id, createdAt: Date.now(), note, worksCount, coursesCount, state };
+    fs.writeFileSync(fp, JSON.stringify(payload), 'utf8');
+    pruneOldSnapshots(14);
+    return { id, createdAt: payload.createdAt, note, worksCount, coursesCount };
+  } catch (err) {
+    writeCrashLog('snapshot-create', err);
+    return null;
+  }
+}
+
+function listSnapshots() {
+  try {
+    const dir = getSnapshotsDir();
+    const items = [];
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      const fp = path.join(dir, f);
+      try {
+        const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+        items.push({
+          id: parsed.id || f.replace(/\.json$/, ''),
+          createdAt: parsed.createdAt || fs.statSync(fp).mtimeMs,
+          note: parsed.note || '本地快照',
+          worksCount: parsed.worksCount ?? 0,
+          coursesCount: parsed.coursesCount ?? 0,
+        });
+      } catch {}
+    }
+    return items.sort((a, b) => b.createdAt - a.createdAt).slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+function restoreSnapshot(id) {
+  try {
+    const safeId = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safeId) return { ok: false, message: '无效快照编号' };
+    const fp = path.join(getSnapshotsDir(), `${safeId}.json`);
+    if (!fs.existsSync(fp)) return { ok: false, message: '未找到对应快照文件' };
+    const parsed = JSON.parse(fs.readFileSync(fp, 'utf8'));
+    if (!parsed || !parsed.state) return { ok: false, message: '快照数据损坏' };
+    createSnapshot('回滚前自动备份');
+    const saved = saveState(parsed.state);
+    return { ok: true, state: saved };
+  } catch (err) {
+    return { ok: false, message: `恢复快照失败：${err.message}` };
+  }
+}
+
+function setMousePassThrough(enabled) {
+  isPassThrough = !!enabled;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try { mainWindow.setIgnoreMouseEvents(isPassThrough, { forward: true }); } catch {}
+    mainWindow.webContents.send('win:passthrough-changed', isPassThrough);
+  }
+  updateTrayMenu();
+  return isPassThrough;
 }
 
 function syncLanServerWithUi(ui) {
@@ -857,12 +963,16 @@ function updateTrayMenu() {
       },
     },
     {
-      label: isLocked ? '🔓 解锁并恢复正常窗口层级' : '🔒 锁定并下沉固定在桌面最底层',
+      label: isLocked ? '解锁并恢复正常窗口层级' : '锁定并下沉固定在桌面最底层',
       click: () => setDesktopLock(!isLocked),
+    },
+    {
+      label: isPassThrough ? '关闭鼠标穿透（恢复交互）' : '开启鼠标穿透桌面模式',
+      click: () => setMousePassThrough(!isPassThrough),
     },
     { type: 'separator' },
     {
-      label: '☁ 立即同步坚果云',
+      label: '立即同步坚果云',
       click: async () => {
         const res = await runSync();
         if (res.ok && mainWindow && !mainWindow.isDestroyed()) {
@@ -888,7 +998,7 @@ function updateTrayMenu() {
     { label: lanLabel, enabled: false },
     { label: `快捷键 ${st.config.ui?.hotkeys?.lock?.key || 'Ctrl+Alt+L'} 随时锁定/解锁`, enabled: false },
     { type: 'separator' },
-    { label: '⏻ 彻底退出桌面日历', click: () => { app.isQuitting = true; app.quit(); } },
+    { label: '彻底退出桌面日历', click: () => { app.isQuitting = true; app.quit(); } },
   ]);
   tray.setContextMenu(menu);
 }
@@ -946,9 +1056,21 @@ function applyGlobalShortcuts(ui) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
     }
+    if (isPassThrough) setMousePassThrough(false);
     mainWindow.focus();
     mainWindow.webContents.send('win:hotkey-action', 'memo');
   });
+  register(hk.quickCapture || defHotkeys.quickCapture, () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isVisible() || mainWindow.isMinimized()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+    }
+    if (isPassThrough) setMousePassThrough(false);
+    mainWindow.focus();
+    mainWindow.webContents.send('win:hotkey-action', 'quick-capture');
+  });
+  register(hk.passThrough || defHotkeys.passThrough, () => setMousePassThrough(!isPassThrough));
 }
 
 async function runSync(overrideData = null) {
@@ -962,6 +1084,8 @@ async function runSync(overrideData = null) {
     return { ok: false, message: '尚未填写坚果云应用密码（同步码）', state: st };
   }
   try {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    createSnapshot('同步前自动快照', `pre-sync-${todayIso}`);
     const merged = await webdav.syncAll(cfg, st.data);
     st.data = {
       timetable: merged.timetable,
@@ -973,10 +1097,13 @@ async function runSync(overrideData = null) {
       inbox: st.data.inbox || [],
       countdowns: merged.countdowns || st.data.countdowns || [],
       dayOverrides: st.data.dayOverrides || {},
+      customStatutory: merged.customStatutory || st.data.customStatutory || {},
+      historyLog: Array.isArray(st.data.historyLog) ? st.data.historyLog.slice(0, 120) : [],
     };
     st.lastSyncedAt = merged.syncedAt;
+    st.lastEtagSummary = merged.etagSummary || '';
     saveState(st);
-    return { ok: true, state: st, syncedAt: merged.syncedAt };
+    return { ok: true, state: st, syncedAt: merged.syncedAt, etagSummary: st.lastEtagSummary };
   } catch (err) {
     return { ok: false, message: err.message, state: st };
   }
@@ -1223,8 +1350,37 @@ function registerIpc() {
     return res;
   });
 
-  ipcMain.handle('win:info', () => ({ locked: isLocked, platform: process.platform }));
+  ipcMain.handle('win:info', () => ({ locked: isLocked, passThrough: isPassThrough, platform: process.platform }));
   ipcMain.handle('win:is-fullscreen-busy', () => !!winZOtherFullscreen);
+  ipcMain.handle('win:passthrough', (_, enabled) => setMousePassThrough(enabled));
+  ipcMain.handle('snapshots:list', () => listSnapshots());
+  ipcMain.handle('snapshots:create', (_, note) => createSnapshot(note || '手动创建快照'));
+  ipcMain.handle('snapshots:restore', (_, id) => restoreSnapshot(id));
+  ipcMain.handle('lan:refresh-code', () => (lanServer ? { pairCode: lanServer.refreshPairCode() } : { pairCode: '' }));
+  ipcMain.handle('webhook:send', async (_, payload = {}) => {
+    const { type = 'bark', url = '', title = '教师双图层日历提醒', body = '' } = payload;
+    const target = String(url || '').trim();
+    if (!target) return { ok: false, message: '尚未填写 Webhook 推送地址' };
+    try {
+      let res;
+      if (type === 'bark') {
+        const cleanBase = target.replace(/\/+$/, '');
+        res = await fetch(`${cleanBase}/${encodeURIComponent(title)}/${encodeURIComponent(body || title)}`, { method: 'GET' });
+      } else if (type === 'dingtalk' || type === 'wecom') {
+        res = await fetch(target, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ msgtype: 'text', text: { content: `${title}\n${body}` } }),
+        });
+      } else {
+        return { ok: false, message: '不支持的推送渠道' };
+      }
+      if (!res.ok) return { ok: false, message: `推送返回 HTTP ${res.status}` };
+      return { ok: true, message: '外部提醒推送成功' };
+    } catch (err) {
+      return { ok: false, message: `推送失败：${err.message}` };
+    }
+  });
 
   ipcMain.handle('win:options', (_, opts = {}) => {
     const cur = loadState();
@@ -1254,7 +1410,9 @@ function registerIpc() {
       return;
     }
     if (action === 'resume-hotkeys') {
-      applyGlobalShortcuts(loadState().config.ui);
+      const todayIso = new Date().toISOString().slice(0, 10);
+  createSnapshot('每日自动快照', `auto-${todayIso}`);
+  applyGlobalShortcuts(loadState().config.ui);
       return;
     }
     if (!mainWindow) return;
@@ -1346,6 +1504,8 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', rescueWindowToVisibleArea);
   powerMonitor.on('unlock-screen', rescueWindowToVisibleArea);
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+  createSnapshot('每日自动快照', `auto-${todayIso}`);
   applyGlobalShortcuts(loadState().config.ui);
 });
 

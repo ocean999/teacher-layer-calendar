@@ -79,12 +79,13 @@ async function ensureFolder(cfg) {
 async function getJsonFile(cfg, filename) {
   const url = buildFolderUrl(cfg) + encodeURIComponent(filename);
   const res = await davRequest(cfg, url, 'GET');
-  if (res.status === 404) return null;
+  if (res.status === 404) return { data: null, etag: '' };
   if (res.status === 401 || res.status === 403) throw new Error('坚果云认证失败（401），请检查应用密码');
   if (!res.ok) throw new Error(`读取 ${filename} 失败：HTTP ${res.status}`);
+  const etag = res.headers && res.headers.get ? (res.headers.get('etag') || '') : '';
   const text = await res.text();
-  if (!text.trim()) return null;
-  try { return JSON.parse(text); } catch { return null; }
+  if (!text.trim()) return { data: null, etag };
+  try { return { data: JSON.parse(text), etag }; } catch { return { data: null, etag }; }
 }
 
 async function putJsonFile(cfg, filename, data) {
@@ -226,18 +227,33 @@ function mergeClassTimetable(localInput = {}, remoteCt = null) {
 async function syncAll(cfg, localData) {
   await ensureFolder(cfg);
 
-  const [remoteTt, remoteOv, remoteWk, remoteCt] = await Promise.all([
+  const [resTt, resOv, resWk, resCt] = await Promise.all([
     getJsonFile(cfg, 'timetable.json'),
     getJsonFile(cfg, 'overrides.json'),
     getJsonFile(cfg, 'works.json'),
     getJsonFile(cfg, 'class_timetable.json'),
   ]);
+  const remoteTt = resTt ? resTt.data : null;
+  const remoteOv = resOv ? resOv.data : null;
+  const remoteWk = resWk ? resWk.data : null;
+  const remoteCt = resCt ? resCt.data : null;
+  const etagParts = [
+    resTt?.etag && `tt:${resTt.etag.replace(/"/g, '').slice(0, 8)}`,
+    resWk?.etag && `wk:${resWk.etag.replace(/"/g, '').slice(0, 8)}`,
+    resOv?.etag && `ov:${resOv.etag.replace(/"/g, '').slice(0, 8)}`,
+    resCt?.etag && `ct:${resCt.etag.replace(/"/g, '').slice(0, 8)}`,
+  ].filter(Boolean);
+  const etagSummary = etagParts.length ? etagParts.join(' · ') : '';
 
   const mergedTimetable = mergeTimetable(localData.timetable || {}, remoteTt);
   mergedTimetable.courses = pruneTombstones(mergedTimetable.courses || []);
   const mergedOverrides = pruneTombstones(mergeItemList(localData.overrides || [], (remoteOv && remoteOv.items) || []));
   const mergedWorks = pruneTombstones(mergeItemList(localData.works || [], (remoteWk && remoteWk.items) || []));
   const mergedCountdowns = pruneTombstones(mergeItemList(localData.countdowns || [], (remoteWk && remoteWk.countdowns) || []));
+  const mergedCustomStatutory = {
+    ...((remoteWk && remoteWk.customStatutory) || {}),
+    ...(localData.customStatutory || {}),
+  };
   const mergedClassTt = mergeClassTimetable({
     ...(localData.classTimetable || {}),
     classTimetables: localData.classTimetables,
@@ -258,7 +274,7 @@ async function syncAll(cfg, localData) {
   await Promise.all([
     putJsonFile(cfg, 'timetable.json', mergedTimetable),
     putJsonFile(cfg, 'overrides.json', { updatedAt: now, items: mergedOverrides }),
-    putJsonFile(cfg, 'works.json', { updatedAt: now, items: mergedWorks, countdowns: mergedCountdowns }),
+    putJsonFile(cfg, 'works.json', { updatedAt: now, items: mergedWorks, countdowns: mergedCountdowns, customStatutory: mergedCustomStatutory }),
     putJsonFile(cfg, 'class_timetable.json', mergedClassTt),
   ]);
 
@@ -267,10 +283,12 @@ async function syncAll(cfg, localData) {
     overrides: mergedOverrides,
     works: mergedWorks,
     countdowns: mergedCountdowns,
+    customStatutory: mergedCustomStatutory,
     classTimetable: mergedClassTt,
     classTimetables: mergedClassTt.classTimetables,
     activeClassId: mergedClassTt.activeClassId,
     syncedAt: now,
+    etagSummary: etagSummary || `v2-${now.toString(36)}`,
   };
 }
 

@@ -9,7 +9,10 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const extract = require('extract-zip');
 
-const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/1.6.3';
+const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/2.0.0';
+const CHECK_CACHE_TTL_MS = 10 * 60 * 1000;
+const lastCheckCache = new Map();
+const apiEtagCache = new Map();
 
 async function fetchWithTimeout(url, opts = {}, timeoutMs = 12000) {
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -48,19 +51,25 @@ function stripHtmlToText(rawHtml) {
 
 function normalizeGitHubSlug(source) {
   const raw = String(source || '').trim();
-  const fullM = raw.match(/^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git|\/)?$/i);
-  if (fullM) return fullM[1];
+  if (!raw) return null;
+  const apiM = raw.match(/^https?:\/\/api\.github\.com\/repos\/([\w.-]+\/[\w.-]+?)(?:\/|\.git|$|\?|#)/i);
+  if (apiM) return apiM[1];
+  const ghM = raw.match(/^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+?)(?:\.git|\/(?:releases|tags|tree|blob|actions|issues|pulls|wiki)(?:\/.*)?|\/|\?|#|$)/i);
+  if (ghM) return ghM[1];
   if (/^[\w.-]+\/[\w.-]+$/.test(raw)) return raw;
   return null;
 }
 
 async function checkGitHubWithoutApiRateLimit(repoSlug, currentVersion) {
-  const [latestRes, atomRes] = await Promise.all([
+  const [latestRes, atomRes, tagsAtomRes] = await Promise.all([
     fetchWithTimeout(`https://github.com/${repoSlug}/releases/latest`, {
       redirect: 'follow',
       headers: { 'User-Agent': UPDATER_UA, Accept: 'text/html', 'Cache-Control': 'no-cache' },
     }).catch(() => null),
     fetchWithTimeout(`https://github.com/${repoSlug}/releases.atom`, {
+      headers: { 'User-Agent': UPDATER_UA, 'Cache-Control': 'no-cache' },
+    }).catch(() => null),
+    fetchWithTimeout(`https://github.com/${repoSlug}/tags.atom`, {
       headers: { 'User-Agent': UPDATER_UA, 'Cache-Control': 'no-cache' },
     }).catch(() => null),
   ]);
@@ -78,6 +87,12 @@ async function checkGitHubWithoutApiRateLimit(repoSlug, currentVersion) {
       const atomTagM = atomText.match(/releases\/tag\/([^<"'?\s]+)/);
       if (atomTagM) rawTag = decodeURIComponent(atomTagM[1]);
     }
+  }
+
+  if (!rawTag && tagsAtomRes && tagsAtomRes.ok) {
+    const tagsText = await tagsAtomRes.text();
+    const tagAtomM = tagsText.match(/releases\/tag\/([^<"'?\s]+)/) || tagsText.match(/<title>\s*(v?\d+\.\d+\.\d+[^<\s]*)\s*<\/title>/i);
+    if (tagAtomM) rawTag = decodeURIComponent(tagAtomM[1]);
   }
 
   if (rawTag) {
@@ -99,21 +114,27 @@ async function checkGitHubWithoutApiRateLimit(repoSlug, currentVersion) {
     };
   }
 
-  // 回退读取 raw.githubusercontent.com 上的 main/package.json（同样无限流）
-  const pkgRes = await fetchWithTimeout(`https://raw.githubusercontent.com/${repoSlug}/main/package.json`, {
-    headers: { 'User-Agent': UPDATER_UA, 'Cache-Control': 'no-cache' },
-  }).catch(() => null);
-  if (pkgRes && pkgRes.ok) {
-    const pkg = await pkgRes.json().catch(() => null);
-    if (pkg && pkg.version) {
-      return {
-        ok: true,
-        hasRelease: true,
-        latestVersion: String(pkg.version).replace(/^v/i, ''),
-        notes: '源码最新主干版本（GitHub 直连同步）',
-        releasePage: `https://github.com/${repoSlug}/releases`,
-        downloadUrl: `https://github.com/${repoSlug}/archive/refs/heads/main.zip`,
-      };
+  // 回退读取 raw.githubusercontent.com 或 jsDelivr CDN 上的 main/package.json（同样无限流）
+  const pkgUrls = [
+    `https://raw.githubusercontent.com/${repoSlug}/main/package.json`,
+    `https://cdn.jsdelivr.net/gh/${repoSlug}@main/package.json`,
+  ];
+  for (const pkgUrl of pkgUrls) {
+    const pkgRes = await fetchWithTimeout(pkgUrl, {
+      headers: { 'User-Agent': UPDATER_UA, 'Cache-Control': 'no-cache' },
+    }).catch(() => null);
+    if (pkgRes && pkgRes.ok) {
+      const pkg = await pkgRes.json().catch(() => null);
+      if (pkg && pkg.version) {
+        return {
+          ok: true,
+          hasRelease: true,
+          latestVersion: String(pkg.version).replace(/^v/i, ''),
+          notes: '源码最新主干版本（GitHub 直连同步）',
+          releasePage: `https://github.com/${repoSlug}/releases`,
+          downloadUrl: `https://github.com/${repoSlug}/archive/refs/heads/main.zip`,
+        };
+      }
     }
   }
 
@@ -131,7 +152,7 @@ async function checkGitHubWithoutApiRateLimit(repoSlug, currentVersion) {
   throw new Error('直连 GitHub 发布页暂不可达');
 }
 
-async function checkForUpdates(updateCfg = {}, currentVersion = '1.1.0') {
+async function checkForUpdates(updateCfg = {}, currentVersion = '2.0.0') {
   const source = (updateCfg.sourceUrl || '').trim();
   if (!source) {
     return {
@@ -142,6 +163,12 @@ async function checkForUpdates(updateCfg = {}, currentVersion = '1.1.0') {
       configured: false,
       message: '尚未配置在线更新源（可在下方填写你的 GitHub 仓库如 owner/repo 或 version.json 地址）。',
     };
+  }
+
+  const cacheKey = `${source}::${currentVersion}`;
+  const cached = lastCheckCache.get(cacheKey);
+  if (cached && !updateCfg.force && (Date.now() - cached.ts) < CHECK_CACHE_TTL_MS) {
+    return cached.result;
   }
 
   try {
@@ -162,20 +189,54 @@ async function checkForUpdates(updateCfg = {}, currentVersion = '1.1.0') {
         downloadUrl = direct.downloadUrl;
         releasePage = direct.releasePage;
       } catch (directErr) {
-        // 仅在网页/Atom/Raw 全部网络失败时，最后兜底请求 GitHub REST API
+        // 仅在网页/Atom/Raw/CDN 全部网络失败时，最后兜底请求 GitHub REST API（附带 ETag 与规范 Accept 头）
         const apiUrl = `https://api.github.com/repos/${repoSlug}/releases/latest`;
-        const res = await fetchWithTimeout(apiUrl, { headers: { 'User-Agent': UPDATER_UA } });
-        if (res.status === 404) {
-          return { ok: true, hasUpdate: false, configured: true, currentVersion, latestVersion: currentVersion, message: '该仓库暂未发布任何 Release 版本。' };
+        const apiHeaders = {
+          'User-Agent': UPDATER_UA,
+          Accept: 'application/vnd.github+json',
+        };
+        const prevEtagEntry = apiEtagCache.get(apiUrl);
+        if (prevEtagEntry && prevEtagEntry.etag) {
+          apiHeaders['If-None-Match'] = prevEtagEntry.etag;
         }
-        if (!res.ok) throw new Error(`GitHub 接口返回 HTTP ${res.status}（${directErr.message}）`);
-        const json = await res.json();
-        const tag = json.tag_name || json.name || '';
-        latestVersion = tag.replace(/^v/i, '') || currentVersion;
-        notes = json.body || '常规功能优化与问题修复';
-        releasePage = json.html_url || '';
-        const hotZip = (json.assets || []).find((a) => /hot[-_]?update.*\.zip$/i.test(a.name));
-        downloadUrl = hotZip ? hotZip.browser_download_url : (tag ? `https://github.com/${repoSlug}/archive/refs/tags/${encodeURIComponent(tag)}.zip` : (json.zipball_url || ''));
+        const res = await fetchWithTimeout(apiUrl, { headers: apiHeaders });
+        if (res.status === 304 && prevEtagEntry && prevEtagEntry.data) {
+          const json = prevEtagEntry.data;
+          const tag = json.tag_name || json.name || '';
+          latestVersion = tag.replace(/^v/i, '') || currentVersion;
+          notes = json.body || '常规功能优化与问题修复';
+          releasePage = json.html_url || `https://github.com/${repoSlug}/releases/latest`;
+          const hotZip = (json.assets || []).find((a) => /hot[-_]?update.*\.zip$/i.test(a.name));
+          downloadUrl = hotZip ? hotZip.browser_download_url : (tag ? `https://github.com/${repoSlug}/archive/refs/tags/${encodeURIComponent(tag)}.zip` : (json.zipball_url || ''));
+        } else if (res.status === 404) {
+          return { ok: true, hasUpdate: false, configured: true, currentVersion, latestVersion: currentVersion, message: '该仓库暂未发布任何 Release 版本。' };
+        } else if (res.status === 403 || res.status === 429) {
+          const friendly = {
+            ok: true,
+            configured: true,
+            hasUpdate: false,
+            rateLimited: true,
+            currentVersion,
+            latestVersion: currentVersion,
+            releasePage: `https://github.com/${repoSlug}/releases/latest`,
+            checkedAt: Date.now(),
+            message: 'GitHub 接口触发匿名频率保护，请稍后再试或直接访问发布页查看最新版本。',
+          };
+          lastCheckCache.set(cacheKey, { ts: Date.now(), result: friendly });
+          return friendly;
+        } else if (!res.ok) {
+          throw new Error(`GitHub 接口返回 HTTP ${res.status}（${directErr.message}）`);
+        } else {
+          const json = await res.json();
+          const etag = res.headers && res.headers.get ? (res.headers.get('etag') || '') : '';
+          if (etag) apiEtagCache.set(apiUrl, { etag, data: json });
+          const tag = json.tag_name || json.name || '';
+          latestVersion = tag.replace(/^v/i, '') || currentVersion;
+          notes = json.body || '常规功能优化与问题修复';
+          releasePage = json.html_url || '';
+          const hotZip = (json.assets || []).find((a) => /hot[-_]?update.*\.zip$/i.test(a.name));
+          downloadUrl = hotZip ? hotZip.browser_download_url : (tag ? `https://github.com/${repoSlug}/archive/refs/tags/${encodeURIComponent(tag)}.zip` : (json.zipball_url || ''));
+        }
       }
     } else {
       // 自定义 JSON 更新清单 URL
@@ -189,7 +250,7 @@ async function checkForUpdates(updateCfg = {}, currentVersion = '1.1.0') {
     }
 
     const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
-    return {
+    const result = {
       ok: true,
       configured: true,
       hasUpdate,
@@ -201,6 +262,8 @@ async function checkForUpdates(updateCfg = {}, currentVersion = '1.1.0') {
       checkedAt: Date.now(),
       message: hasUpdate ? `发现新版本 v${latestVersion}（当前 v${currentVersion}）` : `当前已是最新版本 v${currentVersion}`,
     };
+    lastCheckCache.set(cacheKey, { ts: Date.now(), result });
+    return result;
   } catch (err) {
     return {
       ok: false,
@@ -304,6 +367,7 @@ async function applyOneClickUpdate(downloadUrl, appRoot) {
 
 module.exports = {
   compareSemver,
+  normalizeGitHubSlug,
   checkForUpdates,
   applyOneClickUpdate,
 };

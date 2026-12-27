@@ -16,6 +16,17 @@ contextBridge.exposeInMainWorld('desktopApi', {
   windowAction: (action) => ipcRenderer.invoke('win:action', action),
   isFullscreenBusy: () => ipcRenderer.invoke('win:is-fullscreen-busy'),
   getLanInfo: () => ipcRenderer.invoke('lan:info'),
+  refreshLanCode: () => ipcRenderer.invoke('lan:refresh-code'),
+  listSnapshots: () => ipcRenderer.invoke('snapshots:list'),
+  createSnapshot: (note) => ipcRenderer.invoke('snapshots:create', note),
+  restoreSnapshot: (id) => ipcRenderer.invoke('snapshots:restore', id),
+  setPassThrough: (enabled) => ipcRenderer.invoke('win:passthrough', enabled),
+  sendWebhook: (payload) => ipcRenderer.invoke('webhook:send', payload),
+  onPassThroughChanged: (cb) => {
+    const listener = (_, enabled) => cb(enabled);
+    ipcRenderer.on('win:passthrough-changed', listener);
+    return () => ipcRenderer.removeListener('win:passthrough-changed', listener);
+  },
   onStateUpdated: (cb) => {
     const listener = (_, state) => cb(state);
     ipcRenderer.on('state:external-update', listener);

@@ -386,12 +386,12 @@
 
     async getAppVersion() {
       if (mode === 'desktop') return window.desktopApi.getAppVersion();
-      return '1.6.3';
+      return '2.0.0';
     },
 
     async checkUpdate(cfg) {
       if (mode === 'desktop') return window.desktopApi.checkUpdate(cfg);
-      return { ok: true, hasUpdate: false, currentVersion: '1.6.3', latestVersion: '1.6.3', message: '在线一键热更新支持在 Windows 桌面端运行；安卓端可在 GitHub Actions 自动生成最新 APK。' };
+      return { ok: true, hasUpdate: false, currentVersion: '2.0.0', latestVersion: '2.0.0', message: '在线一键热更新支持在 Windows 桌面端运行；安卓端可在 GitHub Actions 自动生成最新 APK。' };
     },
 
     async applyUpdate(downloadUrl) {
@@ -408,7 +408,37 @@
 
     async getLanInfo() {
       if (mode === 'desktop') return window.desktopApi.getLanInfo();
-      return { running: false, urls: [] };
+      return { running: false, urls: [], pairCode: '' };
+    },
+
+    async refreshLanCode() {
+      if (mode === 'desktop' && window.desktopApi.refreshLanCode) return window.desktopApi.refreshLanCode();
+      return { pairCode: String(Math.floor(100000 + Math.random() * 900000)) };
+    },
+
+    async listSnapshots() {
+      if (mode === 'desktop' && window.desktopApi.listSnapshots) return window.desktopApi.listSnapshots();
+      return [];
+    },
+
+    async createSnapshot(note) {
+      if (mode === 'desktop' && window.desktopApi.createSnapshot) return window.desktopApi.createSnapshot(note);
+      return null;
+    },
+
+    async restoreSnapshot(id) {
+      if (mode === 'desktop' && window.desktopApi.restoreSnapshot) return window.desktopApi.restoreSnapshot(id);
+      return { ok: false, message: '仅桌面端支持本地文件快照回滚。' };
+    },
+
+    async setPassThrough(enabled) {
+      if (mode === 'desktop' && window.desktopApi.setPassThrough) return window.desktopApi.setPassThrough(enabled);
+      return !!enabled;
+    },
+
+    async sendWebhook(payload) {
+      if (mode === 'desktop' && window.desktopApi.sendWebhook) return window.desktopApi.sendWebhook(payload);
+      return { ok: false, message: '外部 Webhook 推送请在桌面端使用。' };
     },
 
     async setDesktopOptions(opts) {
