@@ -52,7 +52,8 @@
     reminderEnabled: true,
     magnetSnap: true,
     showEvening: false,
-    showWeekend: false,
+    showWeekend: true,
+    weekendDefaultMigratedV2: true,
     monthShowCourse: false,
     todoOverviewOpen: false,
     showWeekNum: true,
@@ -97,6 +98,8 @@
     appState.config.ui = {
       ...DEFAULT_UI_PREFS,
       ...cur,
+      showWeekend: cur.weekendDefaultMigratedV2 ? !!cur.showWeekend : true,
+      weekendDefaultMigratedV2: true,
       restWeekdays: Array.isArray(cur.restWeekdays) ? cur.restWeekdays : DEFAULT_UI_PREFS.restWeekdays.slice(),
       hotkeys: {
         hide: { ...defHk.hide, ...(rawHk.hide || {}) },
@@ -348,18 +351,22 @@
     const d = anchorDate;
     const ui = appState?.config?.ui || DEFAULT_UI_PREFS;
     const lunar = ui.showLunar !== false ? formatLunarText(d) : '';
+    const lunarShort = lunar ? lunar.replace(/^农历/, '') : '';
     if (titleEl) {
-      titleEl.textContent = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS_FULL[d.getDay()]}${lunar ? ' ' + lunar : ''}`;
+      if (currentView === 'month') {
+        titleEl.textContent = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+      } else {
+        titleEl.textContent = `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${WEEKDAYS_CN[d.getDay()]}`;
+      }
     }
     if (chipEl && appState) {
       chipEl.style.display = ui.showWeekNum !== false ? '' : 'none';
       const mon = getMondayOf(d);
       const wkNo = getWeekNumber(fmtDate(mon));
       if (currentView === 'month') {
-        chipEl.textContent = `${d.getFullYear()}年${d.getMonth() + 1}月`;
+        chipEl.textContent = `${wkNo > 0 ? '第' + wkNo + '周' : ''}${lunarShort ? (wkNo > 0 ? ' · ' : '') + lunarShort : ''}`;
       } else {
-        const last = addDays(mon, appState.config.ui.showWeekend ? 6 : 4);
-        chipEl.textContent = `${wkNo > 0 ? '第' + wkNo + '周 · ' : ''}${mon.getMonth() + 1}.${mon.getDate()}-${last.getMonth() + 1}.${last.getDate()}`;
+        chipEl.textContent = `${wkNo > 0 ? '第' + wkNo + '周' : ''}${lunarShort ? (wkNo > 0 ? ' · ' : '') + lunarShort : ''}`;
       }
     }
   }
@@ -949,6 +956,9 @@
     document.querySelectorAll('[data-view]').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.view === currentView);
     });
+    if (window.AndroidBridge && typeof window.AndroidBridge.setStatusBarDark === 'function') {
+      try { window.AndroidBridge.setStatusBarDark(rootEl.getAttribute('data-theme') === 'dark'); } catch {}
+    }
   }
 
   function applyLockUi(locked) {
@@ -1059,12 +1069,12 @@
     const cur = items.find(it => nowMin >= it.s && nowMin < it.e);
     if (cur) {
       pill.classList.add('ongoing');
-      pill.textContent = `进行中：${cur.label} · 剩${fmtCountdownMin(cur.e - nowMin)}`;
+      pill.innerHTML = `<span class="next-pill-txt">进行中：${escapeHtml(cur.label)} · 剩${fmtCountdownMin(cur.e - nowMin)}</span>`;
       return;
     }
     const next = items.find(it => it.s > nowMin);
     pill.classList.remove('ongoing');
-    pill.textContent = next ? `距 ${next.label} 还有${fmtCountdownMin(next.s - nowMin)}` : '今日后续无日程';
+    pill.innerHTML = `<span class="next-pill-txt">${next ? `距 ${escapeHtml(next.label)} 还有${fmtCountdownMin(next.s - nowMin)}` : '今日后续无日程'}</span>`;
   }
 
   function render() {
@@ -1112,7 +1122,9 @@
       for (let i = 0; i < count; i++) dates.push(addDays(mon, i));
     }
 
-    const colTemplate = `58px repeat(${dates.length}, minmax(0, 1fr))`;
+    const isMobileW = window.innerWidth <= 760;
+    const axisWidthPx = isMobileW ? 42 : 58;
+    const colTemplate = `${axisWidthPx}px repeat(${dates.length}, minmax(0, 1fr))`;
 
     let quickDayStrip = '';
     if (currentView === 'day') {
@@ -1137,7 +1149,8 @@
         const termTag = meta.solarTerm ? `<span class="hdr-term-tag">${escapeHtml(meta.solarTerm)}</span>` : '';
         const festTag = (!meta.solarTerm && meta.festPart) ? `<span class="hdr-fest-tag">${escapeHtml(meta.festPart)}</span>` : '';
         const lunarTag = (!termTag && !festTag && meta.lunarPart) ? `<span class="hdr-lunar-sub">${escapeHtml(meta.lunarPart)}</span>` : '';
-        const dayNumHtml = isTd ? `<span class="today-num-badge">${d.getDate()}</span>` : `<span>${d.getMonth() + 1}/${d.getDate()}</span>`;
+        const compactDateText = isMobileW ? (d.getDate() === 1 ? `${d.getMonth() + 1}月` : `${d.getDate()}`) : `${d.getMonth() + 1}/${d.getDate()}`;
+        const dayNumHtml = isTd ? `<span class="today-num-badge">${d.getDate()}</span>` : `<span>${compactDateText}</span>`;
         const tip = `点击设置法定节假日或周末补课（双击切日/周视图）${meta.yiji ? '\n' + meta.yiji : ''}`;
         return `<div class="timeline-header-cell ${isTd ? 'today' : ''}" data-header-date="${ds}" title="${escapeAttr(tip)}" style="cursor:pointer;"><span>${WEEKDAYS_CN[d.getDay()]}</span>${dayNumHtml}${lunarTag}${termTag}${festTag}${badge}</div>`;
       }).join('');
@@ -1147,7 +1160,7 @@
     const firstHour = Math.ceil(range.start / 60);
     const lastHour = Math.floor(range.end / 60);
     for (let h = firstHour; h <= lastHour; h++) {
-      const topPx = (h * 60 - range.start) * PX_PER_MIN;
+      const topPx = Math.max(8, (h * 60 - range.start) * PX_PER_MIN);
       ticksHtml += `<div class="time-tick" style="top:${topPx}px">${pad2(h)}:00</div>`;
     }
     periods.forEach((p, idx) => {

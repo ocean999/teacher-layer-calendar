@@ -29,7 +29,7 @@
           <span class="topbar-week-chip" id="topbar-week-chip">第17周</span>
         </div>
         <span class="topbar-next-pill" id="topbar-next-pill" title="当前或下一节日程实时倒计时">
-          <span data-sf="clock" data-size="12"></span><span>加载中</span>
+          <span data-sf="clock" data-size="12"></span><span class="next-pill-txt">加载中</span>
         </span>
         <button type="button" class="countdown-top-pill" id="topbar-countdown-pill" title="点击管理重要节点与考试倒数日">
           <span data-sf="target" data-size="12"></span><span>+倒数日</span>
@@ -62,7 +62,7 @@
         <button type="button" class="icon-btn" id="btn-lock" title="点击锁定防误触并自动下沉固定在桌面最底层">
           <svg id="lock-svg" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2.5"/><path d="M8 11V8a4 4 0 017.8-1"/></svg>
         </button>
-        <button type="button" class="icon-btn icon-btn-close" id="btn-close-window" title="隐藏到系统托盘继续运行（右键托盘彻底退出）"><span data-sf="minus" data-size="17"></span></button>
+        <button type="button" class="icon-btn icon-btn-close" id="btn-close-window" title="隐藏到系统托盘继续运行（右键托盘彻底退出）"><span data-sf="x" data-size="16"></span></button>
       </div>
     </header>
 
@@ -645,7 +645,7 @@
               <div class="set-card-hdr"><span>休息日与列名标注</span></div>
               <div class="set-row">
                 <span>在日历中显示休息日列（含周末）</span>
-                <label class="ios-switch"><input type="checkbox" id="sw-show-rest" /><span class="ios-switch-track"></span></label>
+                <label class="ios-switch"><input type="checkbox" id="sw-show-rest" checked /><span class="ios-switch-track"></span></label>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
                 <span style="font-size:11px;color:var(--text-muted);margin-right:2px;">选择休息日：</span>

@@ -170,7 +170,8 @@
           courseOpacity: 78,
           workOpacity: 92,
           bgAlpha: 72,
-          showWeekend: false,
+          showWeekend: true,
+          weekendDefaultMigratedV2: true,
           monthShowCourse: false,
           timeStartHour: 7.5,
           timeEndHour: 18,
@@ -386,12 +387,12 @@
 
     async getAppVersion() {
       if (mode === 'desktop') return window.desktopApi.getAppVersion();
-      return '2.0.0';
+      return '2.0.1';
     },
 
     async checkUpdate(cfg) {
       if (mode === 'desktop') return window.desktopApi.checkUpdate(cfg);
-      return { ok: true, hasUpdate: false, currentVersion: '2.0.0', latestVersion: '2.0.0', message: '在线一键热更新支持在 Windows 桌面端运行；安卓端可在 GitHub Actions 自动生成最新 APK。' };
+      return { ok: true, hasUpdate: false, currentVersion: '2.0.1', latestVersion: '2.0.1', message: '在线一键热更新支持在 Windows 桌面端运行；安卓端可在 GitHub Actions 自动生成最新 APK。' };
     },
 
     async applyUpdate(downloadUrl) {

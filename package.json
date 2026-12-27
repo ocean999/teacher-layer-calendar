@@ -1,6 +1,6 @@
 {
   "name": "teacher-layer-calendar",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "教师双图层时间轴桌面日历 v2.0（iOS 18 HIG 视觉重构、SF Symbols 线性图标、滑动分段控制器、撤销时间轴与回收站、全天事项、子任务与附件、农历与法定工作日重复、右键菜单、云游迷你小窗与番茄钟、全局速记、.ics 互通、可视化周报、4位隐私锁屏、坚果云 WebDAV 同步与多通道防限流热更新）",
   "main": "desktop/main.js",
   "scripts": {

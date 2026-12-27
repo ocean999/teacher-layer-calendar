@@ -114,7 +114,8 @@ function createDefaultState() {
         workOpacity: 92,
         bgAlpha: 72,
         showEvening: false, // 是否展示晚自习
-        showWeekend: false, // 是否展示周末
+        showWeekend: true, // 默认完整展示周一至周日（含周六、周日两列）
+        weekendDefaultMigratedV2: true,
         monthShowCourse: false, // 月视图默认不显示日常固定课表
         todoOverviewOpen: false, // 右侧待办事件通览列默认收起
         locked: false, // 锁定固定防误触模式
@@ -280,6 +281,8 @@ function parseAndNormalizeState(rawText) {
       ui: {
         ...def.config.ui,
         ...rawUi,
+        showWeekend: rawUi.weekendDefaultMigratedV2 ? !!rawUi.showWeekend : true,
+        weekendDefaultMigratedV2: true,
         restWeekdays: Array.isArray(rawUi.restWeekdays) ? rawUi.restWeekdays : def.config.ui.restWeekdays,
         hotkeys: mergedHotkeys,
       },
@@ -625,6 +628,12 @@ function ensureWinZHelper() {
     '  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);',
     '  [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);',
     '  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int pvAttr, int cbAttr);',
+    '  [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref uint attrValue, int attrSize);',
+    '  public static void SuppressDwmFrame(IntPtr h) {',
+    '    if (h == IntPtr.Zero || !IsWindow(h)) return;',
+    '    try { uint cornerPref = 1; DwmSetWindowAttribute(h, 33, ref cornerPref, 4); } catch {}',
+    '    try { uint borderNone = 0xFFFFFFFE; DwmSetWindowAttribute(h, 34, ref borderNone, 4); } catch {}',
+    '  }',
     '  public static volatile IntPtr LockedHwnd = IntPtr.Zero;',
     '  public static volatile IntPtr SelfHwnd = IntPtr.Zero;',
     '  public static volatile bool PinDesktopMode = true;',
@@ -699,6 +708,7 @@ function ensureWinZHelper() {
     '    SelfHwnd = h;',
     '    LockedHwnd = h;',
     '    if (h == IntPtr.Zero || !IsWindow(h)) return;',
+    '    SuppressDwmFrame(h);',
     '    SetExTool(h, true);',
     '    try { SetWindowLongPtr(h, -8, IntPtr.Zero); } catch {}',
     '    IntPtr host = FindDesktopHost();',
@@ -708,6 +718,7 @@ function ensureWinZHelper() {
     '    LockedHwnd = IntPtr.Zero;',
     '    if (h == IntPtr.Zero || !IsWindow(h)) return;',
     '    SelfHwnd = h;',
+    '    SuppressDwmFrame(h);',
     '    try { SetWindowLongPtr(h, -8, IntPtr.Zero); } catch {}',
     '    if (clearTool) SetExTool(h, false);',
     '    IntPtr host = FindDesktopHost();',
@@ -822,6 +833,7 @@ function ensureWinZHelper() {
     '  $h = [IntPtr]([Int64]$parts[1])',
     '  if ($cmd -eq "SELF") {',
     '    [WinZ]::SelfHwnd = $h',
+    '    [WinZ]::SuppressDwmFrame($h)',
     '  } elseif ($cmd -eq "LOCK" -or $cmd -eq "BOTTOM") {',
     '    [WinZ]::ApplyLock($h)',
     '  } elseif ($cmd -eq "UNLOCK" -or $cmd -eq "NORMAL") {',
@@ -1179,6 +1191,7 @@ function createWindow() {
     frame: false,
     transparent: true,
     hasShadow: false,
+    roundedCorners: false,
     skipTaskbar: isLocked ? true : !!st.config.ui.desktopPin,
     minimizable: !shouldBlockMinimize(st.config.ui),
     resizable: !isLocked,

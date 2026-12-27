@@ -9,7 +9,7 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 const extract = require('extract-zip');
 
-const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/2.0.0';
+const UPDATER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TeacherLayerCalendar-Updater/2.0.1';
 const CHECK_CACHE_TTL_MS = 10 * 60 * 1000;
 const lastCheckCache = new Map();
 const apiEtagCache = new Map();

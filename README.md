@@ -1,6 +1,13 @@
-# 教师双图层时间轴桌面日历 v2.0.0（Windows 独立版 + 安卓 APK · iOS 18 HIG 重构）
+# 教师双图层时间轴桌面日历 v2.0.1（Windows 独立版 + 安卓 APK · iOS 18 HIG 重构）
 
 专为教师与班主任设计的 **iOS 18 / iPadOS HIG 风格** 双图层时间轴桌面日历：
+
+### v2.0.1 修复
+- **修复 Windows 11 窗口四角外露灰色残影**：在 Electron `BrowserWindow` 中禁用默认 DWM 8px 圆角裁切（`roundedCorners: false`）并在 `WinZ` 中调用 `DwmSetWindowAttribute` 关闭圆角与边框颜色（`DWMWCP_DONOTROUND`、`DWMWA_COLOR_NONE`），同时移除 `#app` 外投影并启用 `clip-path: inset(0 round 16px)`，使四角干净贴合桌面壁纸。
+- **优化顶栏排版与右上角关闭图标**：精简顶栏主日期标题避免 `2027年...` 省略截断；状态胶囊文本独立裁切防撞圆角；右上角隐藏到托盘按钮改为清晰的 `✕` 线性图标。
+- **修复课表卡片底部时间略微裁剪**：微调 `.course-block` 垂直内边距与行高，完整呈现 `08:00-08:40` 时间段。
+- **周视图默认完整显示周一至周日（7 列）**：新增并默认开启周六、周日两列（旧配置启动后自动迁移一次，仍可在设置中按需切换）。
+- **Android 手机端顶部与响应式布局重排**：修复窄屏下顶栏重叠、图层条竖排溢出与 `07:00` 刻度裁剪问题；顶栏改为双行 iOS 网格布局，图层条改为单行横向滑动，状态栏与浅/深色主题自动同步。
 
 ### v2.0.0 主要升级
 - **iOS 18 / iPadOS 视觉重构**：全面移除按钮、菜单、页签上的彩色 Emoji，统一替换为 71 枚 SF Symbols 风格单色线性 SVG 图标（`1.75px` 描边）；顶栏采用一体化毛玻璃导航栏与滑动白色底块分段控制器；「今天」在月视图与周/日视图统一使用实心红圆白字徽章；网格线弱化为 `0.5px` 极细分割线；日程块改为 **左侧 3.5px 饱和色竖条 + 半透明同色柔光底 + 8px 圆角**；右侧「待办通览」对齐 iOS「提醒事项」；设置页重构为 Inset Grouped 分组卡片 + 彩色圆角图标块 + `44×26` iOS 绿色开关。
@@ -15,9 +22,9 @@
 ## 一、直接下载与使用
 
 - 最新正式版下载：https://github.com/ocean999/teacher-layer-calendar/releases/latest
-- **Windows 绿色独立版**：解压 `TeacherLayerCalendar-v2.0.0-Windows-x64.zip`（或打开 `dist\TeacherLayerCalendar-win-x64\`），双击 **`教师双图层日历.exe`** 即可运行。
+- **Windows 绿色独立版**：解压 `TeacherLayerCalendar-v2.0.1-Windows-x64.zip`（或打开 `dist\TeacherLayerCalendar-win-x64\`），双击 **`教师双图层日历.exe`** 即可运行。
   > 若电脑之前运行着旧版本，请先在右下角系统托盘右键旧版 →「彻底退出桌面日历」，再启动新版。
-- **Android 安装包**：下载安装 `TeacherLayerCalendar-v2.0.0-Android.apk`（支持 4×2 桌面小组件与坚果云无跨域直连同步）。
+- **Android 安装包**：下载安装 `TeacherLayerCalendar-v2.0.1-Android.apk`（支持 4×2 桌面小组件与坚果云无跨域直连同步）。
 
 ## 二、一键上传到 GitHub（自动云端编译 Windows + Android APK）
 
@@ -25,4 +32,4 @@
 node scripts/upload-to-github.js <你的GITHUB_TOKEN> teacher-layer-calendar
 ```
 
-脚本会同步更新仓库简介、推送源码并更新 `v2.0.0` 标签，触发 GitHub Actions 自动编译并发布 Windows 与 Android 安装包。
+脚本会同步更新仓库简介、推送源码并更新 `v2.0.1` 标签，触发 GitHub Actions 自动编译并发布 Windows 与 Android 安装包。

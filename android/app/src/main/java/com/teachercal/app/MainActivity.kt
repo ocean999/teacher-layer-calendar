@@ -11,6 +11,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -32,7 +33,8 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.parseColor("#0F172A")
+        window.statusBarColor = Color.parseColor("#F5F5F7")
+        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
 
         webView = WebView(this)
         setContentView(webView)
@@ -69,6 +71,14 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun saveState(json: String) {
             prefs.edit().putString("state_json", json).apply()
+        }
+
+        @JavascriptInterface
+        fun setStatusBarDark(isDark: Boolean) {
+            runOnUiThread {
+                window.statusBarColor = Color.parseColor(if (isDark) "#1C1C1E" else "#F5F5F7")
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !isDark
+            }
         }
 
         @JavascriptInterface
